@@ -1,4 +1,3 @@
-use intervalues;
 use intervalues::Interval;
 use intfloat::IntFloat;
 use num_traits::ToPrimitive;

@@ -137,15 +137,12 @@ where
                 None => {
                     out.push(BaseInterval::new(lb.0, ub.0));
                 }
-                Some(x) => {
-                    if x.get_ub() == lb.0 {
-                        let new_lb = x.get_lb();
-                        out.pop();
-                        out.push(BaseInterval::new(new_lb, ub.0));
-                    } else {
-                        out.push(BaseInterval::new(lb.0, ub.0));
-                    }
+                Some(x) if x.get_ub() == lb.0 => {
+                    let new_lb = x.get_lb();
+                    out.pop();
+                    out.push(BaseInterval::new(new_lb, ub.0));
                 }
+                Some(_) => out.push(BaseInterval::new(lb.0, ub.0)),
             }
         }
     }

@@ -110,20 +110,12 @@ where
     }
 
     pub fn contains(self, num: T) -> bool {
-        if (num >= self.lb) & (num <= self.ub) {
-            true
-        } else {
-            false
-        }
+        (num >= self.lb) & (num <= self.ub)
     }
 
     // TODO explore if T can be U here
     pub fn superset(self, other: Interval<T, U>) -> bool {
-        if (other.ub <= self.ub) && (other.lb >= self.lb) {
-            true
-        } else {
-            false
-        }
+        (other.ub <= self.ub) && (other.lb >= self.lb)
     }
 
     pub fn subset(self, other: Interval<T, U>) -> bool {
@@ -131,11 +123,7 @@ where
     }
 
     pub fn left_overlaps(&self, other: &Interval<T, U>) -> bool {
-        if (self.lb <= other.lb) & (self.ub <= other.ub) & (other.lb <= self.ub) {
-            true
-        } else {
-            false
-        }
+        (self.lb <= other.lb) & (self.ub <= other.ub) & (other.lb <= self.ub)
     }
 
     pub fn right_overlaps(self, other: &Interval<T, U>) -> bool {
@@ -147,13 +135,8 @@ where
     }
 
     pub fn can_join(self, other: &Interval<T, U>) -> bool {
-        if ((self.ub == other.lb) || (other.ub == self.lb)) && (self.val == other.val) {
-            true
-        } else if (self.ub == other.ub) && (self.lb == other.lb) {
-            true
-        } else {
-            false
-        }
+        (((self.ub == other.lb) || (other.ub == self.lb)) && (self.val == other.val))
+            || ((self.ub == other.ub) && (self.lb == other.lb))
     }
 
     pub fn join(self, other: Interval<T, U>) -> Interval<T, U> {
@@ -173,11 +156,7 @@ where
     }
 
     pub fn can_join_as_set(self, other: &Interval<T, U>) -> bool {
-        if self.overlaps(other) {
-            true
-        } else {
-            false
-        }
+        self.overlaps(other)
     }
 
     pub fn join_ign_value(self, other: Interval<T, U>) -> Interval<T, U> {

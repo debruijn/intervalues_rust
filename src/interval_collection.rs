@@ -129,13 +129,13 @@ where
     }
 
     pub fn contains_interval(&self, interval: Interval<T, U>) -> bool {
-        let mut to_check = interval.clone();
+        let mut to_check = interval;
         for interval in self.intervals.iter() {
             if interval.superset(to_check) {
                 return true;
-            } else if &to_check.get_lb() < &interval.get_lb() {
+            } else if to_check.get_lb() < interval.get_lb() {
                 return false;
-            } else if &to_check.get_lb() > &interval.get_ub() {
+            } else if to_check.get_lb() > interval.get_ub() {
                 continue;
             } else {
                 to_check =
@@ -237,7 +237,7 @@ where
     pub fn to_vec_as_set(&self) -> Vec<BaseInterval<T>> {
         // TODO: create unvalued BI (no U)
         let mut new = Vec::new();
-        if self.len() == 0 {
+        if self.is_empty() {
             return new;
         }
         let mut this_interval = self.intervals[0];
@@ -284,7 +284,7 @@ where
 {
     pub fn to_vec_as_counter(&self) -> Vec<Interval<T, usize>> {
         let mut new = Vec::new();
-        if self.len() == 0 {
+        if self.is_empty() {
             return new;
         }
         let mut this_interval = self.intervals[0].val_to_count();

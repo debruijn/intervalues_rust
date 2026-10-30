@@ -29,3 +29,17 @@ jobs:
       run: cargo test --all-targets --locked --verbose
     - name: Run doctests
       run: cargo test --doc --locked --verbose
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install stable Rust with quality tools
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: stable
+        components: clippy, rustfmt
+    - name: Check formatting
+      run: cargo fmt --all -- --check
+    - name: Run Clippy
+      run: cargo clippy --all-targets --locked -- -D warnings

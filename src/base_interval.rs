@@ -100,19 +100,11 @@ where
     }
 
     pub fn contains(self, num: T) -> bool {
-        if (num >= self.lb) & (num <= self.ub) {
-            true
-        } else {
-            false
-        }
+        (num >= self.lb) & (num <= self.ub)
     }
 
     pub fn superset(self, other: BaseInterval<T>) -> bool {
-        if (other.ub <= self.ub) && (other.lb >= self.lb) {
-            true
-        } else {
-            false
-        }
+        (other.ub <= self.ub) && (other.lb >= self.lb)
     }
 
     pub fn subset(self, other: BaseInterval<T>) -> bool {
@@ -120,11 +112,7 @@ where
     }
 
     pub fn left_overlaps(&self, other: &BaseInterval<T>) -> bool {
-        if (self.lb <= other.lb) & (self.ub <= other.ub) & (other.lb <= self.ub) {
-            true
-        } else {
-            false
-        }
+        (self.lb <= other.lb) & (self.ub <= other.ub) & (other.lb <= self.ub)
     }
 
     pub fn right_overlaps(self, other: &BaseInterval<T>) -> bool {
@@ -137,11 +125,7 @@ where
 
     pub fn can_join(self, other: BaseInterval<T>) -> bool {
         // TODO: to test this more
-        if self.overlaps(other) {
-            true
-        } else {
-            false
-        }
+        self.overlaps(other)
     }
 
     pub fn join(self, other: BaseInterval<T>) -> BaseInterval<T> {
