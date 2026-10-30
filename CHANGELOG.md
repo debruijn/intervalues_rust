@@ -1,9 +1,14 @@
 # Changelog
 
-Notable changes to this project are documented here.
+Notable changes to this project are documented here. Historical entries for
+published versions 0.1.0 through 0.3.1 were reconstructed retrospectively from
+Cargo.toml version bumps and the commits leading up to each release. The
+repository history available for this review contains no release tags.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and this project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Published versions
+are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 
 ## [Unreleased]
 
@@ -30,3 +35,45 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   zero-valued pieces.
 - Return the maximum upper bound for collections with overlapping intervals.
 - Fix and verify the README quick-start example.
+
+## [0.3.1] - 2024-10-12
+
+### Added
+
+- Add direct set combination with `combine_as_set()`.
+- Support the external `intfloat::IntFloat` numeric type.
+- Add `to_f32()` conversions for decimal- and `IntFloat`-based intervals.
+- Add `Debug` and `Display` formatting and expand API documentation.
+
+### Changed
+
+- Separate valued `Interval` and valueless `BaseInterval` types.
+
+## [0.3.0] - 2024-10-10
+
+### Added
+
+- Add generic interval and collection APIs based on `num_traits`.
+- Add `IntervalCollection` helpers for querying values, checking coverage,
+  measuring total value, and exporting results as sets or counters.
+- Add CI workflows, tests, and dual MIT/Apache licensing.
+
+### Changed
+
+- Replace the earlier integer-array and map-oriented API with generic interval
+  types and collection results.
+
+## [0.2.0] - 2024-10-03
+
+### Added
+
+- Add separate combiners for valued and unvalued integer intervals.
+- Add experimental float-bound combination helpers using decimal-backed
+  endpoint ordering.
+- Add a README with installation and usage examples.
+
+## [0.1.0] - 2024-10-03
+
+### Added
+
+- Initial release of the valued integer-interval combination prototype.
