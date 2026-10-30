@@ -16,11 +16,14 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 
 - Add a reproducible benchmark example for sparse and dense interval
   combination workloads.
+- Add a deterministic example for the supported numeric types.
 - Add generated reference tests for interval combination and regression
   coverage for collection edge cases.
 
 ### Changed
 
+- Move the million-interval demo out of the default binary path and scope
+  `rand` to development targets.
 - Sort `IntervalCollection::from_vec()` by lower bound, preserving input order
   for equal lower bounds.
 - Return `Option` from empty collection bound accessors.
@@ -36,6 +39,10 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   zero-valued pieces.
 - Return the maximum upper bound for collections with overlapping intervals.
 - Fix and verify the README quick-start example.
+
+### Removed
+
+- Remove the unused `counter` dependency.
 
 ## [0.3.1] - 2024-10-12
 

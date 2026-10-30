@@ -30,6 +30,15 @@ cargo package --list
 cargo publish --dry-run --locked
 ```
 
+For dependency maintenance, update within the declared MSRV where possible:
+
+```sh
+cargo update --config 'resolver.incompatible-rust-versions="fallback"'
+```
+
+Then run the tests on both the MSRV and stable toolchains. Review dependency
+changes rather than accepting unrelated major-version migrations.
+
 The crate's MSRV is Rust 1.71.0, recorded as `rust-version = "1.71"` in
 `Cargo.toml`. CI tests the MSRV and stable toolchains. If performance results
 are relevant to the release, also run the reproducible benchmark documented in

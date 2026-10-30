@@ -11,14 +11,15 @@ authors = ["Bert de Bruijn"]
 keywords = ["intervals", "intervalues", "intfloat"]
 
 [dependencies]
-counter = "0.6.0"
 defaultmap = "0.6.0"
 itertools = "0.13.0"
-rand = "0.8.5"
 rust_decimal = "1.36.0"
 safecast = "0.2.3"
 num-traits = "0.2.19"
 intfloat = "0.1.0"
+
+[dev-dependencies]
+rand = "0.8.5"
 
 [profile.dev]
 opt-level = 3

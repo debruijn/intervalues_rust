@@ -41,6 +41,9 @@ assert_eq!(
 );
 ```
 
+The repository also includes a large, deterministic demonstration of supported
+numeric types. Run it from a checkout with `cargo run --example demo`.
+
 Note that the input can be anything that implements the Num trait (and some other sensible traits). This package has
 been tested with the standard library integer variable types (isize, usize, i32, etc) and also with 
 rust_decimal::Decimal and intfloat::IntFloat. Standard library floats are not supported due to not being Hashable, but 
