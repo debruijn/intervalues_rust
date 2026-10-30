@@ -264,6 +264,35 @@ mod tests {
     }
 
     #[test]
+    fn test_from_vec_sorts_by_lower_bound() {
+        let intervals = vec![
+            Interval::new(3, 4, 30),
+            Interval::new(0, 1, 10),
+            Interval::new(1, 2, 20),
+        ];
+        let collection = IntervalCollection::from_vec(intervals);
+
+        assert_eq!(
+            collection
+                .to_vec()
+                .into_iter()
+                .map(|interval| interval.to_tuple())
+                .collect::<Vec<_>>(),
+            vec![(0, 1, 10), (1, 2, 20), (3, 4, 30)]
+        );
+    }
+
+    #[test]
+    fn test_empty_collection_accessors_do_not_panic() {
+        let collection = IntervalCollection::<i64, i64>::new();
+
+        assert!(std::panic::catch_unwind(|| collection.get_lb()).is_ok());
+        assert!(std::panic::catch_unwind(|| collection.get_ub()).is_ok());
+        assert!(std::panic::catch_unwind(|| collection.get_bounds()).is_ok());
+        assert!(std::panic::catch_unwind(|| collection.to_string()).is_ok());
+    }
+
+    #[test]
     fn test_contains() {
         let this = combine_intervals::combine_intervals(get_input());
         assert!(this.contains_num(1));
@@ -283,6 +312,22 @@ mod tests {
     }
 
     #[test]
+    fn test_closed_endpoints_and_shared_boundary_lookup() {
+        let collection = combine_intervals::combine_intervals(vec![
+            Interval::new(0, 1, 1),
+            Interval::new(1, 2, 2),
+        ]);
+
+        assert!(collection.contains_num(0));
+        assert!(collection.contains_num(1));
+        assert!(collection.contains_num(2));
+        assert_eq!(collection.get_value(0), 1);
+        assert_eq!(collection.get_value(1), 1);
+        assert_eq!(collection.get_value(2), 2);
+        assert_eq!(collection.total_value(), 3);
+    }
+
+    #[test]
     fn test_contains_interval() {
         let this = combine_intervals::combine_intervals(get_input());
         assert!(this.contains_interval(Interval::new(1, 2, 1)));
@@ -292,17 +337,52 @@ mod tests {
         assert!(!this.contains_interval(Interval::new(-1, 2, 1)));
     }
 
-    // #[test]
-    // fn test_value_interval_by_parts() {
-    //     let this = combine_intervals::combine_intervals(get_input());
-    //     let that: Vec<[i64; 3]> = vec!([1, 2, 1], [2, 3, 1]);
-    //     let that = that.iter()
-    //         .map(|x| Interval::new(x[0], x[1], x[2]))
-    //         .collect();
-    //     let that = IntervalCollection::from_vec(that);
-    //     assert_eq!(this.get_value_of_interval_by_parts(Interval::new(-1, 4, 2)), that);
-    // }
-    //
+    #[test]
+    fn test_value_interval_by_parts_across_multiple_segments() {
+        let collection = combine_intervals::combine_intervals(get_input());
+        let expected =
+            IntervalCollection::from_vec(vec![Interval::new(1, 2, 1), Interval::new(2, 3, 1)]);
+
+        assert_eq!(
+            collection.get_value_of_interval_by_parts(Interval::new(-1, 4, 2)),
+            expected
+        );
+    }
+
+    #[test]
+    fn test_value_interval_by_parts_clips_to_covered_segments() {
+        let collection = combine_intervals::combine_intervals(vec![
+            Interval::new(0, 1, 2),
+            Interval::new(3, 4, 4),
+        ]);
+        let expected =
+            IntervalCollection::from_vec(vec![Interval::new(0, 1, 1), Interval::new(3, 4, 2)]);
+
+        assert_eq!(
+            collection.get_value_of_interval_by_parts(Interval::new(-1, 5, 2)),
+            expected
+        );
+    }
+
+    #[test]
+    fn test_value_interval_by_parts_returns_empty_without_overlap() {
+        let collection = combine_intervals::combine_intervals(get_input());
+
+        assert_eq!(
+            collection.get_value_of_interval_by_parts(Interval::new(5, 6, 2)),
+            IntervalCollection::new()
+        );
+    }
+
+    #[test]
+    fn test_value_interval_by_parts_zero_query_value_does_not_panic() {
+        let collection = combine_intervals::combine_intervals(get_input());
+
+        assert!(std::panic::catch_unwind(|| {
+            collection.get_value_of_interval_by_parts(Interval::new(0, 1, 0))
+        })
+        .is_ok());
+    }
 
     #[test]
     fn test_total_value() {

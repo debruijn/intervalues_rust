@@ -156,6 +156,110 @@ where
 mod tests {
     use super::*;
 
+    fn reference_valued_segments(raw_intervals: &[(i64, i64, i64)]) -> Vec<(i64, i64, i64)> {
+        let normalized: Vec<(i64, i64, i64)> = raw_intervals
+            .iter()
+            .map(|&(start, stop, value)| (start.min(stop), start.max(stop), value))
+            .collect();
+        let mut boundaries: Vec<i64> = normalized
+            .iter()
+            .flat_map(|&(start, stop, _)| [start, stop])
+            .collect();
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        let mut segments: Vec<(i64, i64, i64)> = Vec::new();
+        for bounds in boundaries.windows(2) {
+            let (start, stop) = (bounds[0], bounds[1]);
+            let value: i64 = normalized
+                .iter()
+                .filter(|&&(interval_start, interval_stop, _)| {
+                    interval_start <= start && interval_stop >= stop
+                })
+                .map(|&(_, _, value)| value)
+                .sum();
+            if value == 0 {
+                continue;
+            }
+
+            if let Some((_, previous_stop, previous_value)) = segments.last_mut() {
+                if *previous_stop == start && *previous_value == value {
+                    *previous_stop = stop;
+                    continue;
+                }
+            }
+            segments.push((start, stop, value));
+        }
+        segments
+    }
+
+    fn reference_positive_set(raw_intervals: &[(i64, i64, i64)]) -> Vec<(i64, i64)> {
+        let mut segments: Vec<(i64, i64)> = Vec::new();
+        for (start, stop, value) in reference_valued_segments(raw_intervals) {
+            if value <= 0 {
+                continue;
+            }
+            if let Some((_, previous_stop)) = segments.last_mut() {
+                if *previous_stop == start {
+                    *previous_stop = stop;
+                    continue;
+                }
+            }
+            segments.push((start, stop));
+        }
+        segments
+    }
+
+    fn next_generated(state: &mut u64) -> u64 {
+        *state = (*state)
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state
+    }
+
+    #[test]
+    fn generated_small_integer_inputs_match_reference_combiner() {
+        let mut state = 0x4d59_5df4_d0f3_3173;
+        for case_index in 0..512 {
+            let count = (next_generated(&mut state) % 8) as usize;
+            let raw_intervals: Vec<(i64, i64, i64)> = (0..count)
+                .map(|_| {
+                    let start = (next_generated(&mut state) % 9) as i64 - 4;
+                    let stop = (next_generated(&mut state) % 9) as i64 - 4;
+                    let value = (next_generated(&mut state) % 7) as i64 - 3;
+                    (start, stop, value)
+                })
+                .collect();
+            let intervals = || {
+                raw_intervals
+                    .iter()
+                    .map(|&(start, stop, value)| Interval::new(start, stop, value))
+                    .collect()
+            };
+
+            let actual_valued: Vec<(i64, i64, i64)> = combine_intervals(intervals())
+                .to_vec()
+                .into_iter()
+                .map(|interval| interval.to_tuple())
+                .collect();
+            assert_eq!(
+                actual_valued,
+                reference_valued_segments(&raw_intervals),
+                "valued combination case {case_index}: {raw_intervals:?}"
+            );
+
+            let actual_set: Vec<(i64, i64)> = combine_as_set(intervals())
+                .into_iter()
+                .map(|interval| interval.to_tuple())
+                .collect();
+            assert_eq!(
+                actual_set,
+                reference_positive_set(&raw_intervals),
+                "set combination case {case_index}: {raw_intervals:?}"
+            );
+        }
+    }
+
     #[test]
     fn test_with_overlap() {
         let this: Vec<[i64; 3]> = vec![[0, 2, 1], [1, 3, 2]];
