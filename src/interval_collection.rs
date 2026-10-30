@@ -4,6 +4,23 @@ use safecast::CastInto;
 use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// An error returned by an interval collection operation.
+pub enum IntervalCollectionError {
+    /// The query interval has a zero value, so its value ratio is undefined.
+    ZeroQueryValue,
+}
+
+impl Display for IntervalCollectionError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ZeroQueryValue => write!(f, "query interval value must not be zero"),
+        }
+    }
+}
+
+impl std::error::Error for IntervalCollectionError {}
+
 #[derive(Clone, Hash, Eq, PartialEq, Debug)]
 /// Result of combine_intervals: a collection of Intervals. This can be converted to a Vec of
 /// Intervals, or converted to a Counter (only integer and positive counts instead of values) or
@@ -47,7 +64,7 @@ where
     T: Num + PartialOrd + Clone + Copy + Display,
     U: Num + PartialOrd + Clone + Copy + Display + std::iter::Sum,
 {
-    // Assumes ICs are always sorted by combine_intervals
+    // from_vec and combine_intervals keep collections sorted by lower bound.
 
     pub fn new() -> Self {
         IntervalCollection {
@@ -56,34 +73,41 @@ where
     }
 
     pub fn print(&self) -> String {
-        format!(
-            "IntervalCollection ({}x between {} and {})",
-            self.len(),
-            self.get_lb(),
-            self.get_ub()
-        )
+        match self.get_bounds() {
+            Some((lb, ub)) => format!(
+                "IntervalCollection ({}x between {} and {})",
+                self.len(),
+                lb,
+                ub
+            ),
+            None => "IntervalCollection (0x empty)".to_owned(),
+        }
     }
 
-    pub fn get_lb(&self) -> T {
-        // Todo: properly deal with empty collection
-        self.intervals[0].get_lb()
+    pub fn get_lb(&self) -> Option<T> {
+        self.intervals.first().map(|interval| interval.get_lb())
     }
 
-    pub fn get_ub(&self) -> T {
-        // Todo: properly deal with empty collection
-        self.intervals.last().unwrap().get_ub()
+    pub fn get_ub(&self) -> Option<T> {
+        self.intervals
+            .iter()
+            .map(|interval| interval.get_ub())
+            .max_by(|left, right| {
+                left.partial_cmp(right)
+                    .expect("interval upper bounds must be comparable")
+            })
     }
 
     pub fn len(&self) -> usize {
         self.intervals.len()
     }
 
-    pub fn get_bounds(&self) -> (T, T) {
-        // Todo: properly deal with empty collection
-        (
-            self.intervals[0].get_lb(),
-            self.intervals.last().unwrap().get_ub(),
-        )
+    pub fn is_empty(&self) -> bool {
+        self.intervals.is_empty()
+    }
+
+    pub fn get_bounds(&self) -> Option<(T, T)> {
+        Some((self.get_lb()?, self.get_ub()?))
     }
 
     pub fn contains_num(&self, num: T) -> bool {
@@ -121,32 +145,55 @@ where
         false
     }
 
+    /// Return the covered parts of `interval`, with each value divided by its query value.
+    ///
+    /// Uncovered and zero-valued parts are omitted. If stored intervals overlap, the first
+    /// interval in collection order supplies the value for the overlapping part.
+    ///
+    /// Returns [`IntervalCollectionError::ZeroQueryValue`] when `interval` has a zero value.
     pub fn get_value_of_interval_by_parts(
-        // TODO write test for this and test all cases
         &self,
         interval: Interval<T, U>,
-    ) -> IntervalCollection<T, U> {
-        let mut values = Vec::new();
-        let mut to_check = interval.clone();
-        for interval in self.intervals.iter() {
-            if interval.superset(to_check) {
-                let new = Interval::new(
-                    to_check.get_lb(),
-                    to_check.get_ub(),
-                    interval.get_value() / to_check.get_value(),
-                );
-                values.push(new);
-                return IntervalCollection::from_vec(values);
-            } else if &to_check.get_lb() < &interval.get_lb() {
-                return IntervalCollection::from_vec(values);
-            } else if &to_check.get_lb() > &interval.get_ub() {
-                continue;
-            } else {
-                to_check =
-                    Interval::new(interval.get_ub(), to_check.get_ub(), to_check.get_value());
+    ) -> Result<IntervalCollection<T, U>, IntervalCollectionError> {
+        let query_value = interval.get_value();
+        if query_value == U::zero() {
+            return Err(IntervalCollectionError::ZeroQueryValue);
+        }
+
+        let query_lb = interval.get_lb();
+        let query_ub = interval.get_ub();
+        let mut boundaries = vec![query_lb, query_ub];
+        for stored_interval in &self.intervals {
+            let lb = stored_interval.get_lb();
+            let ub = stored_interval.get_ub();
+            if lb > query_lb && lb < query_ub {
+                boundaries.push(lb);
+            }
+            if ub > query_lb && ub < query_ub {
+                boundaries.push(ub);
             }
         }
-        IntervalCollection::from_vec(values)
+        boundaries.sort_by(|left, right| {
+            left.partial_cmp(right)
+                .expect("interval bounds must be comparable")
+        });
+        boundaries.dedup();
+
+        let mut values = Vec::new();
+        for bounds in boundaries.windows(2) {
+            let (lb, ub) = (bounds[0], bounds[1]);
+            if let Some(stored_interval) = self
+                .intervals
+                .iter()
+                .find(|stored| stored.get_lb() <= lb && stored.get_ub() >= ub)
+            {
+                let value = stored_interval.get_value() / query_value;
+                if value != U::zero() {
+                    values.push(Interval::new(lb, ub, value));
+                }
+            }
+        }
+        Ok(IntervalCollection::from_vec(values))
     }
 
     pub fn get_partially_overlaps_interval(&self, other: &Interval<T, U>) -> bool {
@@ -167,7 +214,15 @@ where
         false
     }
 
-    pub fn from_vec(vec: Vec<Interval<T, U>>) -> Self {
+    /// Create a collection sorted by lower bound.
+    ///
+    /// Intervals with equal lower bounds retain their input order.
+    pub fn from_vec(mut vec: Vec<Interval<T, U>>) -> Self {
+        vec.sort_by(|left, right| {
+            left.get_lb()
+                .partial_cmp(&right.get_lb())
+                .expect("interval lower bounds must be comparable")
+        });
         IntervalCollection { intervals: vec }
     }
 
@@ -196,6 +251,16 @@ where
         }
         new.push(this_interval.to_base());
         new
+    }
+}
+
+impl<T, U> Default for IntervalCollection<T, U>
+where
+    T: Num + PartialOrd + Clone + Copy + Display,
+    U: Num + PartialOrd + Clone + Copy + Display + std::iter::Sum,
+{
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -258,9 +323,9 @@ mod tests {
     #[test]
     fn test_bounds() {
         let this = IntervalCollection::from_vec(get_input());
-        assert_eq!(this.get_lb(), 0);
-        assert_eq!(this.get_ub(), 3);
-        assert_eq!(this.get_bounds(), (0, 3));
+        assert_eq!(this.get_lb(), Some(0));
+        assert_eq!(this.get_ub(), Some(3));
+        assert_eq!(this.get_bounds(), Some((0, 3)));
     }
 
     #[test]
@@ -283,13 +348,51 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_collection_accessors_do_not_panic() {
+    fn test_from_vec_preserves_input_order_for_equal_lower_bounds() {
+        let intervals = vec![
+            Interval::new(1, 3, 10),
+            Interval::new(1, 2, 20),
+            Interval::new(0, 1, 30),
+        ];
+        let collection = IntervalCollection::from_vec(intervals);
+
+        assert_eq!(
+            collection
+                .to_vec()
+                .into_iter()
+                .map(|interval| interval.to_tuple())
+                .collect::<Vec<_>>(),
+            vec![(0, 1, 30), (1, 3, 10), (1, 2, 20)]
+        );
+    }
+
+    #[test]
+    fn test_bounds_include_maximum_upper_bound_for_overlapping_intervals() {
+        let collection = IntervalCollection::from_vec(vec![
+            Interval::new(1, 10, 1),
+            Interval::new(2, 3, 1),
+            Interval::new(0, 4, 1),
+        ]);
+
+        assert_eq!(collection.get_lb(), Some(0));
+        assert_eq!(collection.get_ub(), Some(10));
+        assert_eq!(collection.get_bounds(), Some((0, 10)));
+    }
+
+    #[test]
+    fn test_empty_collection_has_safe_accessors_and_display() {
         let collection = IntervalCollection::<i64, i64>::new();
 
-        assert!(std::panic::catch_unwind(|| collection.get_lb()).is_ok());
-        assert!(std::panic::catch_unwind(|| collection.get_ub()).is_ok());
-        assert!(std::panic::catch_unwind(|| collection.get_bounds()).is_ok());
-        assert!(std::panic::catch_unwind(|| collection.to_string()).is_ok());
+        assert!(collection.is_empty());
+        assert_eq!(collection.get_lb(), None);
+        assert_eq!(collection.get_ub(), None);
+        assert_eq!(collection.get_bounds(), None);
+        assert_eq!(collection.print(), "IntervalCollection (0x empty)");
+        assert_eq!(collection.to_string(), "IntervalCollection (0x empty)");
+
+        let default_collection = IntervalCollection::<i64, i64>::default();
+        assert!(default_collection.is_empty());
+        assert_eq!(default_collection.len(), 0);
     }
 
     #[test]
@@ -344,7 +447,9 @@ mod tests {
             IntervalCollection::from_vec(vec![Interval::new(1, 2, 1), Interval::new(2, 3, 1)]);
 
         assert_eq!(
-            collection.get_value_of_interval_by_parts(Interval::new(-1, 4, 2)),
+            collection
+                .get_value_of_interval_by_parts(Interval::new(-1, 4, 2))
+                .unwrap(),
             expected
         );
     }
@@ -359,7 +464,9 @@ mod tests {
             IntervalCollection::from_vec(vec![Interval::new(0, 1, 1), Interval::new(3, 4, 2)]);
 
         assert_eq!(
-            collection.get_value_of_interval_by_parts(Interval::new(-1, 5, 2)),
+            collection
+                .get_value_of_interval_by_parts(Interval::new(-1, 5, 2))
+                .unwrap(),
             expected
         );
     }
@@ -369,19 +476,35 @@ mod tests {
         let collection = combine_intervals::combine_intervals(get_input());
 
         assert_eq!(
-            collection.get_value_of_interval_by_parts(Interval::new(5, 6, 2)),
+            collection
+                .get_value_of_interval_by_parts(Interval::new(5, 6, 2))
+                .unwrap(),
             IntervalCollection::new()
         );
     }
 
     #[test]
-    fn test_value_interval_by_parts_zero_query_value_does_not_panic() {
+    fn test_value_interval_by_parts_uses_first_match_for_overlaps_and_skips_zero_values() {
+        let collection =
+            IntervalCollection::from_vec(vec![Interval::new(0, 2, 0), Interval::new(1, 3, 4)]);
+        let expected = IntervalCollection::from_vec(vec![Interval::new(2, 3, 2)]);
+
+        assert_eq!(
+            collection
+                .get_value_of_interval_by_parts(Interval::new(0, 3, 2))
+                .unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn test_value_interval_by_parts_returns_error_for_zero_query_value() {
         let collection = combine_intervals::combine_intervals(get_input());
 
-        assert!(std::panic::catch_unwind(|| {
-            collection.get_value_of_interval_by_parts(Interval::new(0, 1, 0))
-        })
-        .is_ok());
+        assert_eq!(
+            collection.get_value_of_interval_by_parts(Interval::new(0, 1, 0)),
+            Err(IntervalCollectionError::ZeroQueryValue)
+        );
     }
 
     #[test]
