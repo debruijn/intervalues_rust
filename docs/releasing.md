@@ -30,11 +30,10 @@ cargo package --list
 cargo publish --dry-run --locked
 ```
 
-Once `rust-version` is set in `Cargo.toml` and CI covers it, run the test suite
-on that minimum supported Rust version (MSRV) as well as stable. Until then,
-run the suite on stable and do not claim an MSRV. If performance results are
-relevant to the release, also run the reproducible benchmark documented in the
-repository roadmap:
+The crate's MSRV is Rust 1.71.0, recorded as `rust-version = "1.71"` in
+`Cargo.toml`. CI tests the MSRV and stable toolchains. If performance results
+are relevant to the release, also run the reproducible benchmark documented in
+the repository roadmap:
 
 ```sh
 cargo run --release --example benchmark_combine

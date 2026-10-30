@@ -26,6 +26,7 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 - Return `Option` from empty collection bound accessors.
 - Return a typed error from `get_value_of_interval_by_parts()` when the query
   value is zero.
+- Declare Rust 1.71.0 as the MSRV and test it alongside stable in CI.
 
 ### Fixed
 
