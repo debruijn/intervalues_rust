@@ -22,18 +22,23 @@ intervals: [0, 1] with a value of 1, [1, 2] with a value of 3, and [2, 3] with a
 distinction between open and closed intervals is ignored.)
 
 ```rust
-use std::collections::HashMap;
-use intervalues;
+use intervalues::{combine_intervals, Interval, IntervalCollection};
 
 // Two intervals, from 0 to 2 with value 1 and 1 to 3 with value 2
-let input: Vec<[i64; 3]> = vec!([0, 2, 1], [1, 3, 2]);
+let input: Vec<[i64; 3]> = vec![[0, 2, 1], [1, 3, 2]];
 let input = input.iter()
-     .map(|x| Interval::new(x[0], x[1], x[2]))
-     .collect();
-let out: IntervalCollection<i64,i64> = intervalues::combine_intervals(input);
+    .map(|x| Interval::new(x[0], x[1], x[2]))
+    .collect();
+let out: IntervalCollection<i64, i64> = combine_intervals(input);
 
-// 'out' = IntervalCollection { intervals: [[0;1]x1, [1;2]x3, [2;3]x2] }
-
+assert_eq!(
+    out.to_vec(),
+    vec![
+        Interval::new(0, 1, 1),
+        Interval::new(1, 2, 3),
+        Interval::new(2, 3, 2),
+    ]
+);
 ```
 
 Note that the input can be anything that implements the Num trait (and some other sensible traits). This package has

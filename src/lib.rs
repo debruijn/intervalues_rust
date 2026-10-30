@@ -1,6 +1,28 @@
 //! # Intervalues
 //!
 //! `intervalues` brings functionality to combine valued intervals together in an efficient manner.
+//!
+//! ## Getting started
+//!
+//! ```
+//! use intervalues::{combine_intervals, Interval, IntervalCollection};
+//!
+//! let input: Vec<[i64; 3]> = vec![[0, 2, 1], [1, 3, 2]];
+//! let intervals = input
+//!     .iter()
+//!     .map(|x| Interval::new(x[0], x[1], x[2]))
+//!     .collect();
+//! let combined: IntervalCollection<i64, i64> = combine_intervals(intervals);
+//!
+//! assert_eq!(
+//!     combined.to_vec(),
+//!     vec![
+//!         Interval::new(0, 1, 1),
+//!         Interval::new(1, 2, 3),
+//!         Interval::new(2, 3, 2),
+//!     ]
+//! );
+//! ```
 
 mod base_interval;
 mod combine_intervals;
