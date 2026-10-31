@@ -46,6 +46,7 @@ the repository roadmap:
 
 ```sh
 cargo run --release --example benchmark_combine
+cargo run --release --example benchmark_lookup
 ```
 
 Review the packaged file list and dry-run output. Confirm that the README,

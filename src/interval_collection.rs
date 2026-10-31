@@ -47,6 +47,8 @@ impl std::error::Error for IntervalCollectionError {}
 pub struct IntervalCollection<T: Num + PartialOrd + Clone + Display, U: Num + PartialOrd + Display>
 {
     intervals: Vec<Interval<T, U>>,
+    // Binary lookup is only correct when interval ranges do not overlap.
+    non_overlapping: bool,
 }
 
 impl<T, U> Display for IntervalCollection<T, U>
@@ -69,6 +71,7 @@ where
     pub fn new() -> Self {
         IntervalCollection {
             intervals: Vec::new(),
+            non_overlapping: true,
         }
     }
 
@@ -111,21 +114,40 @@ where
     }
 
     pub fn contains_num(&self, num: T) -> bool {
-        for interval in self.intervals.iter() {
-            if interval.contains(num) {
-                return true;
-            }
-        }
-        false
+        self.find_interval(num).is_some()
     }
 
     pub fn get_value(&self, num: T) -> U {
-        for interval in self.intervals.iter() {
-            if interval.contains(num) {
-                return interval.get_value();
-            }
+        match self.find_interval(num) {
+            Some(interval) => interval.get_value(),
+            None => U::zero(),
         }
-        U::zero()
+    }
+
+    fn find_interval(&self, num: T) -> Option<&Interval<T, U>> {
+        if !self.non_overlapping {
+            return self
+                .intervals
+                .iter()
+                .find(|interval| interval.contains(num));
+        }
+
+        let next = self
+            .intervals
+            .partition_point(|interval| interval.get_lb() < num);
+        if next > 0 && self.intervals[next - 1].contains(num) {
+            return Some(&self.intervals[next - 1]);
+        }
+        if next < self.intervals.len() && self.intervals[next].contains(num) {
+            return Some(&self.intervals[next]);
+        }
+        None
+    }
+
+    fn intervals_are_non_overlapping(intervals: &[Interval<T, U>]) -> bool {
+        intervals
+            .windows(2)
+            .all(|pair| pair[0].get_lb() < pair[1].get_lb() && pair[0].get_ub() <= pair[1].get_lb())
     }
 
     pub fn contains_interval(&self, interval: Interval<T, U>) -> bool {
@@ -223,7 +245,11 @@ where
                 .partial_cmp(&right.get_lb())
                 .expect("interval lower bounds must be comparable")
         });
-        IntervalCollection { intervals: vec }
+        let non_overlapping = Self::intervals_are_non_overlapping(&vec);
+        IntervalCollection {
+            intervals: vec,
+            non_overlapping,
+        }
     }
 
     pub fn to_vec_owned(self) -> Vec<Interval<T, U>> {
@@ -412,6 +438,16 @@ mod tests {
         assert_eq!(this.get_value(2), 3);
         assert_eq!(this.get_value(3), 2);
         assert_eq!(this.get_value(4), 0);
+    }
+
+    #[test]
+    fn test_lookup_preserves_first_match_for_overlapping_intervals() {
+        let collection =
+            IntervalCollection::from_vec(vec![Interval::new(0, 5, 0), Interval::new(2, 3, 7)]);
+
+        assert!(collection.contains_num(4));
+        assert_eq!(collection.get_value(2), 0);
+        assert_eq!(collection.get_value(4), 0);
     }
 
     #[test]
