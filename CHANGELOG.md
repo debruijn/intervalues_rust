@@ -14,6 +14,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 
 ### Added
 
+- Add `IntervalCollection::get_values()` for order-preserving batch lookup,
+  with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval
   combination workloads.
 - Add a deterministic example for the supported numeric types.

@@ -124,6 +124,54 @@ where
         }
     }
 
+    /// Return the values for `nums` in the same order as the queries.
+    ///
+    /// Sorted queries over non-overlapping intervals are evaluated in one
+    /// forward pass. Other inputs use the same lookup behavior as repeated
+    /// calls to [`get_value`](Self::get_value).
+    pub fn get_values(&self, nums: &[T]) -> Vec<U> {
+        if nums.len() < 2 {
+            return nums.iter().map(|&num| self.get_value(num)).collect();
+        }
+        let is_sorted = nums.windows(2).all(|pair| {
+            matches!(
+                pair[0].partial_cmp(&pair[1]),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            )
+        });
+        if !self.non_overlapping || !is_sorted {
+            return nums.iter().map(|&num| self.get_value(num)).collect();
+        }
+
+        let first = nums[0];
+        let last = nums[nums.len() - 1];
+        let interval_start = self
+            .intervals
+            .partition_point(|interval| interval.get_ub() < first);
+        let interval_end = self
+            .intervals
+            .partition_point(|interval| interval.get_lb() <= last);
+        let binary_steps = (usize::BITS - self.intervals.len().leading_zeros()) as usize;
+        let sweep_limit = nums.len().saturating_mul(binary_steps).saturating_mul(2);
+        if interval_end - interval_start > sweep_limit {
+            return nums.iter().map(|&num| self.get_value(num)).collect();
+        }
+
+        let mut interval_index = interval_start;
+        nums.iter()
+            .map(|&num| {
+                while interval_index < interval_end && self.intervals[interval_index].get_ub() < num
+                {
+                    interval_index += 1;
+                }
+                self.intervals[interval_index..interval_end]
+                    .first()
+                    .filter(|interval| interval.contains(num))
+                    .map_or_else(U::zero, |interval| interval.get_value())
+            })
+            .collect()
+    }
+
     fn find_interval(&self, num: T) -> Option<&Interval<T, U>> {
         if !self.non_overlapping {
             return self
@@ -415,6 +463,8 @@ mod tests {
         assert_eq!(collection.get_bounds(), None);
         assert_eq!(collection.print(), "IntervalCollection (0x empty)");
         assert_eq!(collection.to_string(), "IntervalCollection (0x empty)");
+        assert!(collection.get_values(&[]).is_empty());
+        assert_eq!(collection.get_values(&[1, 2]), vec![0, 0]);
 
         let default_collection = IntervalCollection::<i64, i64>::default();
         assert!(default_collection.is_empty());
@@ -441,6 +491,27 @@ mod tests {
     }
 
     #[test]
+    fn test_batch_lookup_matches_single_lookup_for_sorted_and_unsorted_queries() {
+        let collection = IntervalCollection::from_vec(vec![
+            Interval::new(0, 1, 10),
+            Interval::new(1, 2, 20),
+            Interval::new(4, 5, 0),
+        ]);
+        let sorted_queries = [-1, 0, 1, 1, 2, 3, 4, 5, 6];
+        let unsorted_queries = [5, 1, 3, -1, 4, 2, 0, 6, 1];
+
+        for queries in [&sorted_queries[..], &unsorted_queries[..]] {
+            assert_eq!(
+                collection.get_values(queries),
+                queries
+                    .iter()
+                    .map(|&query| collection.get_value(query))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn test_lookup_preserves_first_match_for_overlapping_intervals() {
         let collection =
             IntervalCollection::from_vec(vec![Interval::new(0, 5, 0), Interval::new(2, 3, 7)]);
@@ -448,6 +519,7 @@ mod tests {
         assert!(collection.contains_num(4));
         assert_eq!(collection.get_value(2), 0);
         assert_eq!(collection.get_value(4), 0);
+        assert_eq!(collection.get_values(&[4, 2, 3]), vec![0, 0, 0]);
     }
 
     #[test]
