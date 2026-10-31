@@ -11,6 +11,8 @@ authors = ["Bert de Bruijn"]
 keywords = ["intervals", "intervalues", "intfloat"]
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
 defaultmap = "0.6.0"
 itertools = "0.13.0"
 rust_decimal = "1.36.0"
