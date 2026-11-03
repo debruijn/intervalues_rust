@@ -556,6 +556,20 @@ impl<T, U> NumericDiscreteCollection<T, U> {
         self.intervals
     }
 
+    /// Consume the collection and return its runs.
+    pub fn to_vec_owned(self) -> Vec<NumericDiscreteInterval<T, U>> {
+        self.into_vec()
+    }
+
+    /// Clone and return the stored runs.
+    pub fn to_vec(&self) -> Vec<NumericDiscreteInterval<T, U>>
+    where
+        T: Clone,
+        U: Clone,
+    {
+        self.intervals.clone()
+    }
+
     /// Return the number of runs.
     pub fn len(&self) -> usize {
         self.intervals.len()
@@ -596,6 +610,9 @@ where
     }
 
     /// Return the combined values for `coordinates` in the same order.
+    ///
+    /// Each coordinate uses the same lookup behavior as
+    /// [`get_value`](Self::get_value).
     pub fn get_values(&self, coordinates: &[T]) -> Result<Vec<U>, DiscreteIntervalError> {
         coordinates
             .iter()
@@ -652,6 +669,19 @@ impl<U> DateTimeDiscreteCollection<U> {
         self.intervals
     }
 
+    /// Consume the collection and return its runs.
+    pub fn to_vec_owned(self) -> Vec<DateTimeDiscreteInterval<U>> {
+        self.into_vec()
+    }
+
+    /// Clone and return the stored runs.
+    pub fn to_vec(&self) -> Vec<DateTimeDiscreteInterval<U>>
+    where
+        U: Clone,
+    {
+        self.intervals.clone()
+    }
+
     /// Return the number of runs.
     pub fn len(&self) -> usize {
         self.intervals.len()
@@ -691,6 +721,9 @@ where
     }
 
     /// Return the combined values for `coordinates` in the same order.
+    ///
+    /// Each coordinate uses the same lookup behavior as
+    /// [`get_value`](Self::get_value).
     pub fn get_values(
         &self,
         coordinates: &[DateTimeCoordinate],
@@ -958,8 +991,11 @@ mod tests {
         assert!(datetime.is_empty());
 
         let numeric_interval = NumericDiscreteInterval::new(0, 2, 1, 3).unwrap();
-        let numeric = NumericDiscreteCollection::from_vec(vec![numeric_interval]);
+        let numeric = NumericDiscreteCollection::from_vec(vec![numeric_interval.clone()]);
         assert_eq!(numeric.len(), 1);
         assert_eq!(numeric.as_slice().len(), 1);
+        assert_eq!(numeric.to_vec(), vec![numeric_interval.clone()]);
+        assert_eq!(numeric.clone().into_vec(), vec![numeric_interval.clone()]);
+        assert_eq!(numeric.to_vec_owned(), vec![numeric_interval]);
     }
 }

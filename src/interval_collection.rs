@@ -22,27 +22,26 @@ impl Display for IntervalCollectionError {
 impl std::error::Error for IntervalCollectionError {}
 
 #[derive(Clone, Hash, Eq, PartialEq, Debug)]
-/// Result of combine_intervals: a collection of Intervals. This can be converted to a Vec of
-/// Intervals, or converted to a Counter (only integer and positive counts instead of values) or
-/// Set (any Interval with value >0 is included and if possible combined with neighbouring
-/// intervals).
+/// A sorted collection of valued intervals, usually returned by
+/// [`combine_intervals`](crate::combine_intervals).
+///
+/// Lookup uses the first matching interval when stored intervals overlap.
+/// Empty collections return `None` from bound accessors and zero from value
+/// lookups. [`get_values`](Self::get_values) preserves query order.
 ///
 /// # Examples
 ///
 /// ```
-/// use std::collections::HashMap;
-/// use intervalues::{Interval, IntervalCollection, combine_intervals, BaseInterval};
+/// use intervalues::{combine_intervals, BaseInterval, Interval};
 ///
-/// // Two intervals, from 0 to 2 with count 1 and 1 to 3 with count 2
-/// let input: Vec<[i64; 3]> = vec!([0, 2, 1], [1, 3, 2]);
-/// let input = input.iter()
-///     .map(|x| Interval::new(x[0], x[1], x[2]))
-///     .collect();
-/// let out: IntervalCollection<i64,i64> = combine_intervals(input);
+/// let intervals = vec![Interval::new(0, 2, 1), Interval::new(1, 3, 2)];
+/// let collection = combine_intervals(intervals);
 ///
-/// assert_eq!(out.to_vec_as_counter()[0], Interval::default());
-/// assert_eq!(out.to_vec()[1], Interval::new(1, 2, 3));
-/// assert_eq!(out.to_vec_as_set(), vec!(BaseInterval::new(0, 3)))
+/// assert_eq!(collection.get_values(&[0, 1, 2, 3]), vec![1, 1, 3, 2]);
+/// assert_eq!(
+///     collection.to_vec_as_set(),
+///     vec![BaseInterval::new(0, 3)]
+/// );
 /// ```
 pub struct IntervalCollection<T: Num + PartialOrd + Clone + Display, U: Num + PartialOrd + Display>
 {
@@ -68,6 +67,7 @@ where
 {
     // from_vec and combine_intervals keep collections sorted by lower bound.
 
+    /// Create an empty collection.
     pub fn new() -> Self {
         IntervalCollection {
             intervals: Vec::new(),
@@ -75,6 +75,7 @@ where
         }
     }
 
+    /// Return a concise display of the collection's bounds and size.
     pub fn print(&self) -> String {
         match self.get_bounds() {
             Some((lb, ub)) => format!(
@@ -87,10 +88,12 @@ where
         }
     }
 
+    /// Return the lower bound of the first interval, or `None` when empty.
     pub fn get_lb(&self) -> Option<T> {
         self.intervals.first().map(|interval| interval.get_lb())
     }
 
+    /// Return the greatest upper bound, or `None` when empty.
     pub fn get_ub(&self) -> Option<T> {
         self.intervals
             .iter()
@@ -101,22 +104,27 @@ where
             })
     }
 
+    /// Return the number of stored intervals.
     pub fn len(&self) -> usize {
         self.intervals.len()
     }
 
+    /// Return whether the collection contains no intervals.
     pub fn is_empty(&self) -> bool {
         self.intervals.is_empty()
     }
 
+    /// Return the outer bounds, or `None` when empty.
     pub fn get_bounds(&self) -> Option<(T, T)> {
         Some((self.get_lb()?, self.get_ub()?))
     }
 
+    /// Return whether any stored interval contains `num`.
     pub fn contains_num(&self, num: T) -> bool {
         self.find_interval(num).is_some()
     }
 
+    /// Return the first matching interval's value, or zero when no interval matches.
     pub fn get_value(&self, num: T) -> U {
         match self.find_interval(num) {
             Some(interval) => interval.get_value(),
@@ -198,6 +206,7 @@ where
             .all(|pair| pair[0].get_lb() < pair[1].get_lb() && pair[0].get_ub() <= pair[1].get_lb())
     }
 
+    /// Return whether the collection covers all of `interval`.
     pub fn contains_interval(&self, interval: Interval<T, U>) -> bool {
         let mut to_check = interval;
         for interval in self.intervals.iter() {
@@ -266,6 +275,7 @@ where
         Ok(IntervalCollection::from_vec(values))
     }
 
+    /// Return whether any stored interval overlaps `other`.
     pub fn get_partially_overlaps_interval(&self, other: &Interval<T, U>) -> bool {
         for interval in self.intervals.iter() {
             if interval.overlaps(other) {
@@ -275,6 +285,7 @@ where
         false
     }
 
+    /// Return whether any interval in `other` overlaps this collection.
     pub fn get_partially_overlaps(&self, other: IntervalCollection<T, U>) -> bool {
         for interval in other.intervals.iter() {
             if self.get_partially_overlaps_interval(interval) {
@@ -287,27 +298,40 @@ where
     /// Create a collection sorted by lower bound.
     ///
     /// Intervals with equal lower bounds retain their input order.
-    pub fn from_vec(mut vec: Vec<Interval<T, U>>) -> Self {
-        vec.sort_by(|left, right| {
+    pub fn from_vec(mut intervals: Vec<Interval<T, U>>) -> Self {
+        intervals.sort_by(|left, right| {
             left.get_lb()
                 .partial_cmp(&right.get_lb())
                 .expect("interval lower bounds must be comparable")
         });
-        let non_overlapping = Self::intervals_are_non_overlapping(&vec);
+        let non_overlapping = Self::intervals_are_non_overlapping(&intervals);
         IntervalCollection {
-            intervals: vec,
+            intervals,
             non_overlapping,
         }
     }
 
-    pub fn to_vec_owned(self) -> Vec<Interval<T, U>> {
+    /// Borrow the stored intervals.
+    pub fn as_slice(&self) -> &[Interval<T, U>] {
+        &self.intervals
+    }
+
+    /// Consume the collection and return its intervals.
+    pub fn into_vec(self) -> Vec<Interval<T, U>> {
         self.intervals
     }
 
+    /// Consume the collection and return its intervals.
+    pub fn to_vec_owned(self) -> Vec<Interval<T, U>> {
+        self.into_vec()
+    }
+
+    /// Clone and return the stored intervals.
     pub fn to_vec(&self) -> Vec<Interval<T, U>> {
         self.intervals.clone()
     }
 
+    /// Convert stored intervals to unvalued intervals, merging overlaps.
     pub fn to_vec_as_set(&self) -> Vec<BaseInterval<T>> {
         // TODO: create unvalued BI (no U)
         let mut new = Vec::new();
@@ -343,6 +367,7 @@ where
     T: Num + PartialOrd + Clone + Copy + Display,
     U: Num + PartialOrd + Clone + Copy + std::iter::Sum + From<T> + Display,
 {
+    /// Return the sum of each interval's width multiplied by its value.
     pub fn total_value(&self) -> U {
         self.intervals
             .iter()
@@ -356,6 +381,7 @@ where
     T: Num + PartialOrd + Clone + Copy + Display,
     U: Num + PartialOrd + Clone + Copy + ToPrimitive + std::iter::Sum + Display,
 {
+    /// Convert positive values to integer counts, omitting values below one.
     pub fn to_vec_as_counter(&self) -> Vec<Interval<T, usize>> {
         let mut new = Vec::new();
         if self.is_empty() {
@@ -419,6 +445,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(0, 1, 10), (1, 2, 20), (3, 4, 30)]
         );
+    }
+
+    #[test]
+    fn test_slice_and_owned_vector_accessors() {
+        let intervals = vec![Interval::new(0, 1, 10), Interval::new(2, 3, 20)];
+        let collection = IntervalCollection::from_vec(intervals.clone());
+
+        assert_eq!(collection.as_slice(), intervals.as_slice());
+        assert_eq!(collection.clone().into_vec(), intervals);
+        assert_eq!(collection.to_vec_owned(), intervals);
     }
 
     #[test]

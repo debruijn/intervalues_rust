@@ -8,13 +8,13 @@ use std::fmt::Display;
 use std::hash::Hash;
 use std::ops::{AddAssign, SubAssign};
 
-fn intervals_to_points<T, U>(input: Vec<Interval<T, U>>) -> Vec<(T, U)>
+fn intervals_to_points<T, U>(intervals: Vec<Interval<T, U>>) -> Vec<(T, U)>
 where
     T: Num + PartialOrd + Clone + Eq + Hash + Copy + Display + Debug,
     U: Num + PartialOrd + Default + AddAssign + SubAssign + Clone + Copy + Display + Debug,
 {
     let mut out: DefaultHashMap<T, U> = DefaultHashMap::new();
-    for entry in input.iter() {
+    for entry in intervals.iter() {
         let this = entry.to_tuple();
         out[this.0] += this.2;
         out[this.1] -= this.2;
@@ -28,28 +28,29 @@ where
     out
 }
 
-/// Combine intervals with values to an efficient and reduced collection, taking overlaps and
-/// duplicates into account.
-/// Returns an IntervalCollection struct which can be converted further.
+/// Combine valued intervals into sorted, reduced segments.
+///
+/// Values are summed where intervals overlap. Segments with a zero total are
+/// omitted. The returned collection can be converted to counter or set form.
 ///
 /// # Examples
 ///
 /// ```
-/// use std::collections::HashMap;
-/// use intervalues::{Interval, IntervalCollection, combine_intervals};
+/// use intervalues::{combine_intervals, Interval};
 ///
-/// // Two intervals, from 0 to 2 with count 1 and 1 to 3 with count 2
-/// let input: Vec<[i64; 3]> = vec!([0, 2, 1], [1, 3, 2]);
-/// let input = input.iter()
-///     .map(|x| Interval::new(x[0], x[1], x[2]))
-///     .collect();
-/// let out: IntervalCollection<i64,i64> = combine_intervals(input);
+/// let intervals = vec![Interval::new(0, 2, 1), Interval::new(1, 3, 2)];
+/// let combined = combine_intervals(intervals);
 ///
-/// // 'out' = {(0, 1, 1), (2, 3, 2), (1, 2, 3)}
-/// assert_eq!(out.to_vec_as_counter()[0], Interval::default());
-/// assert_eq!(out.to_vec_owned()[1], Interval::new(1, 2, 3));
+/// assert_eq!(
+///     combined.to_vec(),
+///     vec![
+///         Interval::new(0, 1, 1),
+///         Interval::new(1, 2, 3),
+///         Interval::new(2, 3, 2),
+///     ]
+/// );
 /// ```
-pub fn combine_intervals<T, U>(raw_ivs: Vec<Interval<T, U>>) -> IntervalCollection<T, U>
+pub fn combine_intervals<T, U>(intervals: Vec<Interval<T, U>>) -> IntervalCollection<T, U>
 where
     T: Num + PartialOrd + Clone + Hash + Copy + Eq + Display + Debug,
     U: Num
@@ -64,7 +65,7 @@ where
         + Display
         + Debug,
 {
-    let endpoints: Vec<(T, U)> = intervals_to_points(raw_ivs);
+    let endpoints: Vec<(T, U)> = intervals_to_points(intervals);
 
     // Convert point counts to cumulative point counts
     let mut curr_val = U::zero();
@@ -84,27 +85,23 @@ where
     IntervalCollection::from_vec(out)
 }
 
-/// Combine intervals with values to an efficient and reduced collection, taking overlaps and
-/// duplicates into account. This version returns the intervals with a positive final value.
-/// Returns a Vec of BaseIntervals.
+/// Combine valued intervals into unvalued segments with a positive total.
+///
+/// Adjacent positive segments are joined. Unlike discrete set combination,
+/// inclusion is based on the summed value, not merely on input support.
 ///
 /// # Examples
 ///
 /// ```
-/// use std::collections::HashMap;
-/// use intervalues::{Interval, IntervalCollection, combine_as_set, BaseInterval};
+/// use intervalues::{combine_as_set, BaseInterval, Interval};
 ///
-/// // Two intervals, from 0 to 2 with count 1 and 1 to 3 with count 2
-/// let input: Vec<[i64; 3]> = vec!([0, 2, 1], [1, 3, 2]);
-/// let input = input.iter()
-///     .map(|x| Interval::new(x[0], x[1], x[2]))
-///     .collect();
-/// let out: Vec<BaseInterval<i64>> = combine_as_set(input);
-///
-/// // 'out' = {(0, 1, 1), (2, 3, 2), (1, 2, 3)}
-/// assert_eq!(out[0], BaseInterval::new(0, 3));
+/// let intervals = vec![Interval::new(0, 2, 1), Interval::new(1, 3, 2)];
+/// assert_eq!(
+///     combine_as_set(intervals),
+///     vec![BaseInterval::new(0, 3)]
+/// );
 /// ```
-pub fn combine_as_set<T, U>(raw_ivs: Vec<Interval<T, U>>) -> Vec<BaseInterval<T>>
+pub fn combine_as_set<T, U>(intervals: Vec<Interval<T, U>>) -> Vec<BaseInterval<T>>
 where
     T: Num + PartialOrd + Clone + Hash + Copy + Eq + Display + Debug,
     U: Num
@@ -119,7 +116,7 @@ where
         + Display
         + Debug,
 {
-    let endpoints: Vec<(T, U)> = intervals_to_points(raw_ivs);
+    let endpoints: Vec<(T, U)> = intervals_to_points(intervals);
 
     // Convert point counts to cumulative point counts
     let mut curr_val = U::zero();

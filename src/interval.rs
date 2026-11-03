@@ -7,8 +7,11 @@ use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
-/// Interval struct that contains a lowerbound, upperbound and value/count of the range within the
-/// interval. These can be aggregated together using intervalues::combine_intervals().
+/// A valued closed interval with a lower bound, upper bound, and value.
+///
+/// Construction normalizes reversed bounds. Both endpoints are included by
+/// [`contains`](Self::contains). Intervals can be combined with
+/// [`combine_intervals`](crate::combine_intervals).
 ///
 /// # Examples
 ///
@@ -65,6 +68,7 @@ where
     T: Num + PartialOrd + Clone + Display,
     U: Num + PartialOrd + Display,
 {
+    /// Create an interval, normalizing the bounds if they are reversed.
     pub fn new(lb: T, ub: T, val: U) -> Self {
         if ub > lb {
             Interval { lb, ub, val }
@@ -81,55 +85,66 @@ where
         format!("[{};{}]x{}", self.lb, self.ub, self.val)
     }
 
+    /// Consume the interval and return its bounds and value.
     pub fn to_tuple(self) -> (T, T, U) {
         (self.lb, self.ub, self.val)
     }
 
+    /// Return the lower and upper bounds.
     pub fn get_bounds(self) -> (T, T) {
         (self.lb, self.ub)
     }
 
+    /// Return the lower bound.
     pub fn get_lb(self) -> T {
         self.lb
     }
 
+    /// Return the upper bound.
     pub fn get_ub(self) -> T {
         self.ub
     }
 
+    /// Return the distance between the bounds.
     pub fn get_width(self) -> T {
         self.ub - self.lb
     }
 
+    /// Return the value assigned to the interval.
     pub fn get_value(self) -> U {
         self.val
     }
 
+    /// Return the distance between the bounds.
     pub fn len(self) -> T {
         self.ub - self.lb
     }
 
+    /// Return whether `num` is within the closed interval, including endpoints.
     pub fn contains(self, num: T) -> bool {
-        (num >= self.lb) & (num <= self.ub)
+        (num >= self.lb) && (num <= self.ub)
     }
 
     // TODO explore if T can be U here
+    /// Return whether this interval contains all of `other`.
     pub fn superset(self, other: Interval<T, U>) -> bool {
         (other.ub <= self.ub) && (other.lb >= self.lb)
     }
 
+    /// Return whether this interval is contained by `other`.
     pub fn subset(self, other: Interval<T, U>) -> bool {
         other.superset(self)
     }
 
     pub fn left_overlaps(&self, other: &Interval<T, U>) -> bool {
-        (self.lb <= other.lb) & (self.ub <= other.ub) & (other.lb <= self.ub)
+        (self.lb <= other.lb) && (self.ub <= other.ub) && (other.lb <= self.ub)
     }
 
     pub fn right_overlaps(self, other: &Interval<T, U>) -> bool {
         other.left_overlaps(&self)
     }
 
+    /// Return whether this interval overlaps `other`, including shared endpoints.
     pub fn overlaps(self, other: &Interval<T, U>) -> bool {
         self.left_overlaps(other) || self.right_overlaps(other)
     }
@@ -196,6 +211,7 @@ impl<T> Interval<T, T>
 where
     T: Num,
 {
+    /// Return the interval's value multiplied by its width.
     pub fn get_total_value(self) -> T {
         (self.ub - self.lb) * self.val
     }
@@ -206,6 +222,7 @@ where
     T: Num + Clone + PartialOrd + Display,
     U: Num + PartialOrd + ToPrimitive,
 {
+    /// Convert a positive value to an integer count, truncating fractional parts.
     pub fn val_to_count(self) -> Interval<T, usize> {
         // To test if this works
         if self.val >= U::one() {

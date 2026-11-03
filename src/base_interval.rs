@@ -6,7 +6,10 @@ use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
-/// Interval struct that contains a lowerbound and upperbound without a value or count.
+/// An unvalued closed interval with a lower and upper bound.
+///
+/// Construction normalizes reversed bounds. Both endpoints are included by
+/// [`contains`](Self::contains).
 ///
 /// # Examples
 ///
@@ -58,6 +61,7 @@ impl<T> BaseInterval<T>
 where
     T: Num + PartialOrd + Clone + Display,
 {
+    /// Create an interval, normalizing the bounds if they are reversed.
     pub fn new(lb: T, ub: T) -> Self {
         if ub > lb {
             BaseInterval { lb, ub }
@@ -70,55 +74,65 @@ where
         format!("[{};{}]", self.lb, self.ub)
     }
 
+    /// Consume the interval and return its bounds.
     pub fn to_tuple(self) -> (T, T) {
         (self.lb, self.ub)
     }
 
+    /// Return the lower and upper bounds.
     pub fn get_bounds(self) -> (T, T) {
         (self.lb, self.ub)
     }
 
+    /// Return the lower bound.
     pub fn get_lb(self) -> T {
         self.lb
     }
 
+    /// Return the upper bound.
     pub fn get_ub(self) -> T {
         self.ub
     }
 
+    /// Return the distance between the bounds.
     pub fn get_width(self) -> T {
         self.ub - self.lb
     }
 
+    /// Return the implicit value of an unvalued interval (`1`).
     pub fn get_value(self) -> T {
-        // For consistency
         T::one()
     }
 
+    /// Return the distance between the bounds.
     pub fn len(self) -> T {
         self.ub - self.lb
     }
 
+    /// Return whether `num` is within the closed interval, including endpoints.
     pub fn contains(self, num: T) -> bool {
-        (num >= self.lb) & (num <= self.ub)
+        (num >= self.lb) && (num <= self.ub)
     }
 
+    /// Return whether this interval contains all of `other`.
     pub fn superset(self, other: BaseInterval<T>) -> bool {
         (other.ub <= self.ub) && (other.lb >= self.lb)
     }
 
+    /// Return whether this interval is contained by `other`.
     pub fn subset(self, other: BaseInterval<T>) -> bool {
         other.superset(self)
     }
 
     pub fn left_overlaps(&self, other: &BaseInterval<T>) -> bool {
-        (self.lb <= other.lb) & (self.ub <= other.ub) & (other.lb <= self.ub)
+        (self.lb <= other.lb) && (self.ub <= other.ub) && (other.lb <= self.ub)
     }
 
     pub fn right_overlaps(self, other: &BaseInterval<T>) -> bool {
         other.left_overlaps(&self)
     }
 
+    /// Return whether this interval overlaps `other`, including shared endpoints.
     pub fn overlaps(self, other: BaseInterval<T>) -> bool {
         self.left_overlaps(&other) || self.right_overlaps(&other)
     }
@@ -142,8 +156,8 @@ where
         BaseInterval::new(lb, ub)
     }
 
+    /// Return the interval's total value, equal to its width.
     pub fn get_total_value(self) -> T {
-        // For consistency
         self.get_width()
     }
 }
