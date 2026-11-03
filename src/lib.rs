@@ -25,12 +25,18 @@
 //! ```
 
 mod base_interval;
+mod combine_discrete;
 mod combine_intervals;
 mod discrete_interval;
 mod interval;
 mod interval_collection;
 
 pub use crate::base_interval::BaseInterval;
+pub use crate::combine_discrete::{
+    combine_datetime_discrete_counter, combine_datetime_discrete_meter,
+    combine_datetime_discrete_set, combine_numeric_discrete_counter,
+    combine_numeric_discrete_meter, combine_numeric_discrete_set,
+};
 pub use crate::combine_intervals::{combine_as_set, combine_intervals};
 pub use crate::discrete_interval::{
     DateTimeCoordinate, DateTimeDiscreteCollection, DateTimeDiscreteInterval,

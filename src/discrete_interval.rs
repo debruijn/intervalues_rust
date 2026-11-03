@@ -25,6 +25,8 @@ pub enum DiscreteIntervalError {
     IndexOutOfBounds,
     /// Naive and timezone-aware datetime coordinates cannot be mixed.
     MixedDateTimeAwareness,
+    /// A combined value cannot be represented by the requested result type.
+    InvalidValue,
 }
 
 impl fmt::Display for DiscreteIntervalError {
@@ -38,6 +40,7 @@ impl fmt::Display for DiscreteIntervalError {
             Self::CoordinateOverflow => "discrete coordinate is out of range",
             Self::IndexOutOfBounds => "discrete interval index is out of range",
             Self::MixedDateTimeAwareness => "naive and timezone-aware datetimes cannot be mixed",
+            Self::InvalidValue => "combined value is outside the supported numeric range",
         };
         f.write_str(message)
     }
@@ -167,6 +170,71 @@ where
     pub fn tolerance(&self) -> f64 {
         self.tolerance
     }
+
+    /// Return the point index when `coordinate` is represented by this run.
+    pub fn index_of(&self, coordinate: T) -> Option<usize>
+    where
+        T: FromPrimitive,
+    {
+        if !is_finite_numeric(coordinate) {
+            return None;
+        }
+
+        if let (Some(start), Some(coordinate), Some(step)) = (
+            exact_signed_integer(self.start),
+            exact_signed_integer(coordinate),
+            exact_signed_integer(self.step),
+        ) {
+            if coordinate < start {
+                return None;
+            }
+            let distance = coordinate.wrapping_sub(start) as u128;
+            let step = u128::try_from(step).ok()?;
+            if distance % step != 0 {
+                return None;
+            }
+            let index = usize::try_from(distance / step).ok()?;
+            return (index < self.count).then_some(index);
+        }
+
+        if let (Some(start), Some(coordinate), Some(step)) = (
+            exact_unsigned_integer(self.start),
+            exact_unsigned_integer(coordinate),
+            exact_unsigned_integer(self.step),
+        ) {
+            if coordinate < start {
+                return None;
+            }
+            let distance = coordinate.checked_sub(start)?;
+            if distance % step != 0 {
+                return None;
+            }
+            let index = usize::try_from(distance / step).ok()?;
+            return (index < self.count).then_some(index);
+        }
+
+        let start = self.start.to_f64()?;
+        let coordinate = coordinate.to_f64()?;
+        let step = self.step.to_f64()?;
+        let stop = start + step * (self.count - 1) as f64;
+        if coordinate < start - self.tolerance || coordinate > stop + self.tolerance {
+            return None;
+        }
+        let position = (coordinate - start) / step;
+        if !position.is_finite() {
+            return None;
+        }
+        let nearest = (position + self.tolerance).trunc();
+        let aligned = if self.tolerance == 0.0 {
+            position == nearest
+        } else {
+            (position - nearest).abs() < self.tolerance
+        };
+        if !aligned || nearest < 0.0 || nearest >= self.count as f64 {
+            return None;
+        }
+        Some(nearest as usize)
+    }
 }
 
 fn count_between<T>(
@@ -185,12 +253,7 @@ where
     ) {
         let distance = stop.wrapping_sub(start) as u128;
         let step = u128::try_from(step).map_err(|_| DiscreteIntervalError::InvalidStep)?;
-        let count = distance
-            .checked_div(step)
-            .and_then(|steps| steps.checked_add(1))
-            .and_then(|count| usize::try_from(count).ok())
-            .ok_or(DiscreteIntervalError::InvalidCount)?;
-        return Ok(count);
+        return count_from_integer_distance(distance, step, tolerance);
     }
 
     if let (Some(start), Some(stop), Some(step)) = (
@@ -198,13 +261,10 @@ where
         exact_unsigned_integer(stop),
         exact_unsigned_integer(step),
     ) {
-        let count = stop
+        let distance = stop
             .checked_sub(start)
-            .and_then(|distance| distance.checked_div(step))
-            .and_then(|steps| steps.checked_add(1))
-            .and_then(|count| usize::try_from(count).ok())
             .ok_or(DiscreteIntervalError::InvalidCount)?;
-        return Ok(count);
+        return count_from_integer_distance(distance, step, tolerance);
     }
 
     let start = start
@@ -219,6 +279,25 @@ where
         return Err(DiscreteIntervalError::InvalidCount);
     }
     Ok(count as usize)
+}
+
+fn count_from_integer_distance(
+    distance: u128,
+    step: u128,
+    tolerance: f64,
+) -> Result<usize, DiscreteIntervalError> {
+    let quotient = distance / step;
+    let remainder = distance % step;
+    let extra_steps = (tolerance + remainder as f64 / step as f64).floor();
+    if !extra_steps.is_finite() || extra_steps < 0.0 || extra_steps >= u128::MAX as f64 {
+        return Err(DiscreteIntervalError::InvalidCount);
+    }
+    let count = quotient
+        .checked_add(extra_steps as u128)
+        .and_then(|steps| steps.checked_add(1))
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or(DiscreteIntervalError::InvalidCount)?;
+    Ok(count)
 }
 
 fn exact_signed_integer<T>(value: T) -> Option<i128>
@@ -362,6 +441,27 @@ impl<U> DateTimeDiscreteInterval<U> {
         &self.value
     }
 
+    /// Return the point index when `coordinate` is represented by this run.
+    pub fn index_of(
+        &self,
+        coordinate: &DateTimeCoordinate,
+    ) -> Result<Option<usize>, DiscreteIntervalError> {
+        let elapsed = datetime_elapsed_microseconds(&self.start, coordinate)?;
+        if elapsed < 0 {
+            return Ok(None);
+        }
+        let step = self
+            .step
+            .num_microseconds()
+            .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+        if step <= 0 || elapsed % step != 0 {
+            return Ok(None);
+        }
+        let index = usize::try_from(elapsed / step)
+            .map_err(|_| DiscreteIntervalError::CoordinateOverflow)?;
+        Ok((index < self.count).then_some(index))
+    }
+
     /// Return the coordinate at a zero-based point index.
     pub fn coordinate_at(&self, index: usize) -> Result<DateTimeCoordinate, DiscreteIntervalError> {
         if index >= self.count {
@@ -413,9 +513,20 @@ fn datetime_elapsed_microseconds(
 }
 
 #[derive(Clone, Debug, PartialEq)]
-/// A collection of compact numeric discrete runs.
+/// A compact additive overlay of numeric discrete runs.
+///
+/// The collection retains its contributing runs instead of expanding
+/// arbitrary step combinations into potentially enormous canonical run sets.
 pub struct NumericDiscreteCollection<T, U = f64> {
     intervals: Vec<NumericDiscreteInterval<T, U>>,
+    kind: DiscreteCombinationKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DiscreteCombinationKind {
+    Meter,
+    Counter,
+    Set,
 }
 
 impl<T, U> NumericDiscreteCollection<T, U> {
@@ -423,12 +534,16 @@ impl<T, U> NumericDiscreteCollection<T, U> {
     pub fn new() -> Self {
         Self {
             intervals: Vec::new(),
+            kind: DiscreteCombinationKind::Meter,
         }
     }
 
     /// Create a collection from compact runs.
     pub fn from_vec(intervals: Vec<NumericDiscreteInterval<T, U>>) -> Self {
-        Self { intervals }
+        Self {
+            intervals,
+            kind: DiscreteCombinationKind::Meter,
+        }
     }
 
     /// Borrow the runs in this collection.
@@ -450,6 +565,48 @@ impl<T, U> NumericDiscreteCollection<T, U> {
     pub fn is_empty(&self) -> bool {
         self.intervals.is_empty()
     }
+
+    pub(crate) fn with_kind(
+        intervals: Vec<NumericDiscreteInterval<T, U>>,
+        kind: DiscreteCombinationKind,
+    ) -> Self {
+        Self { intervals, kind }
+    }
+}
+
+impl<T, U> NumericDiscreteCollection<T, U>
+where
+    T: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+    U: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+{
+    /// Return the combined value at `coordinate`, or zero when no run contains it.
+    pub fn get_value(&self, coordinate: T) -> Result<U, DiscreteIntervalError> {
+        let mut values: Vec<U> = self
+            .intervals
+            .iter()
+            .filter(|interval| interval.index_of(coordinate).is_some())
+            .map(|interval| *interval.value())
+            .collect();
+        let has_support = !values.is_empty();
+        values.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+        let sum = values
+            .into_iter()
+            .fold(U::zero(), |total, value| total + value);
+        apply_combination_kind(sum, has_support, self.kind)
+    }
+
+    /// Return the combined values for `coordinates` in the same order.
+    pub fn get_values(&self, coordinates: &[T]) -> Result<Vec<U>, DiscreteIntervalError> {
+        coordinates
+            .iter()
+            .map(|&coordinate| self.get_value(coordinate))
+            .collect()
+    }
+
+    /// Return whether the combined value is non-zero at `coordinate`.
+    pub fn contains_num(&self, coordinate: T) -> Result<bool, DiscreteIntervalError> {
+        Ok(self.get_value(coordinate)? != U::zero())
+    }
 }
 
 impl<T, U> Default for NumericDiscreteCollection<T, U> {
@@ -459,9 +616,13 @@ impl<T, U> Default for NumericDiscreteCollection<T, U> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-/// A collection of compact datetime discrete runs.
+/// A compact additive overlay of datetime discrete runs.
+///
+/// The collection retains its contributing runs instead of expanding
+/// arbitrary step combinations into potentially enormous canonical run sets.
 pub struct DateTimeDiscreteCollection<U = f64> {
     intervals: Vec<DateTimeDiscreteInterval<U>>,
+    kind: DiscreteCombinationKind,
 }
 
 impl<U> DateTimeDiscreteCollection<U> {
@@ -469,12 +630,16 @@ impl<U> DateTimeDiscreteCollection<U> {
     pub fn new() -> Self {
         Self {
             intervals: Vec::new(),
+            kind: DiscreteCombinationKind::Meter,
         }
     }
 
     /// Create a collection from compact runs.
     pub fn from_vec(intervals: Vec<DateTimeDiscreteInterval<U>>) -> Self {
-        Self { intervals }
+        Self {
+            intervals,
+            kind: DiscreteCombinationKind::Meter,
+        }
     }
 
     /// Borrow the runs in this collection.
@@ -495,6 +660,72 @@ impl<U> DateTimeDiscreteCollection<U> {
     /// Return whether the collection has no runs.
     pub fn is_empty(&self) -> bool {
         self.intervals.is_empty()
+    }
+
+    pub(crate) fn with_kind(
+        intervals: Vec<DateTimeDiscreteInterval<U>>,
+        kind: DiscreteCombinationKind,
+    ) -> Self {
+        Self { intervals, kind }
+    }
+}
+
+impl<U> DateTimeDiscreteCollection<U>
+where
+    U: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+{
+    /// Return the combined value at `coordinate`, or zero when no run contains it.
+    pub fn get_value(&self, coordinate: &DateTimeCoordinate) -> Result<U, DiscreteIntervalError> {
+        let mut values = Vec::new();
+        for interval in &self.intervals {
+            if interval.index_of(coordinate)?.is_some() {
+                values.push(*interval.value());
+            }
+        }
+        let has_support = !values.is_empty();
+        values.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+        let sum = values
+            .into_iter()
+            .fold(U::zero(), |total, value| total + value);
+        apply_combination_kind(sum, has_support, self.kind)
+    }
+
+    /// Return the combined values for `coordinates` in the same order.
+    pub fn get_values(
+        &self,
+        coordinates: &[DateTimeCoordinate],
+    ) -> Result<Vec<U>, DiscreteIntervalError> {
+        coordinates
+            .iter()
+            .map(|coordinate| self.get_value(coordinate))
+            .collect()
+    }
+
+    /// Return whether the combined value is non-zero at `coordinate`.
+    pub fn contains(&self, coordinate: &DateTimeCoordinate) -> Result<bool, DiscreteIntervalError> {
+        Ok(self.get_value(coordinate)? != U::zero())
+    }
+}
+
+fn apply_combination_kind<U>(
+    value: U,
+    has_support: bool,
+    kind: DiscreteCombinationKind,
+) -> Result<U, DiscreteIntervalError>
+where
+    U: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+{
+    match kind {
+        DiscreteCombinationKind::Meter => Ok(value),
+        DiscreteCombinationKind::Counter if value >= U::one() => {
+            let count = value
+                .to_usize()
+                .ok_or(DiscreteIntervalError::InvalidValue)?;
+            U::from_usize(count).ok_or(DiscreteIntervalError::InvalidValue)
+        }
+        DiscreteCombinationKind::Counter => Ok(U::zero()),
+        DiscreteCombinationKind::Set if has_support => Ok(U::one()),
+        DiscreteCombinationKind::Set => Ok(U::zero()),
     }
 }
 
@@ -552,6 +783,17 @@ mod tests {
             NumericDiscreteInterval::from_stop_with_tolerance(0.0, 0.999_999_5, 0.5, 1.0, 1e-6)
                 .unwrap();
         assert_eq!(interval.point_count(), 3);
+    }
+
+    #[test]
+    fn numeric_stop_constructor_applies_tolerance_to_integer_coordinates() {
+        let aligned_by_tolerance =
+            NumericDiscreteInterval::from_stop(0_i64, 1_999_999, 1_000_000, 1).unwrap();
+        let exact_only =
+            NumericDiscreteInterval::from_stop_with_tolerance(0_i64, 1_999_999, 1_000_000, 1, 0.0)
+                .unwrap();
+        assert_eq!(aligned_by_tolerance.point_count(), 3);
+        assert_eq!(exact_only.point_count(), 2);
     }
 
     #[test]
