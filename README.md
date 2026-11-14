@@ -64,6 +64,14 @@ explore speeding up this algorithm, this Rust implementation has been started. F
 a stable implementation for the most important parts of the Python package, but if there are other ideas, then please
 let me know!
 
+## Development and maintenance
+
+The crate supports Rust 1.71.0 and stable; CI builds and tests both. Stable
+also runs formatting and Clippy checks. See
+[repository maintenance](docs/maintenance.md) for branch, mirror, and runner
+conventions, and [releasing](docs/releasing.md) for validation and manual
+publication instructions.
+
 ## License
 Licensed under either of Apache License, Version 2.0 or MIT license at your option.
 

@@ -1,0 +1,36 @@
+# Repository maintenance
+
+GitHub (`debruijn/intervalues_rust`, local remote `origin`) is the CI host.
+Submit changes through topic branches and pull requests to `main`.
+The GitHub sync workflow mirrors pushed refs and deletions to GitLab using
+`TARGET_TOKEN`. After work on another device, compare both hosts before
+syncing; reconcile unique commits rather than forcing one host over the other.
+
+## Toolchains and dependencies
+
+`Cargo.toml` declares Rust 1.71 as the MSRV. CI tests Rust 1.71.0 and stable,
+and stable runs formatting and Clippy. These toolchains are explicitly
+selected in CI rather than depending on the runner's preinstalled Rust.
+No Python interpreter or Python environment is required for this crate.
+
+Commit `Cargo.lock` and use `--locked` for build, test, and release validation.
+For intentional dependency updates, use the MSRV-aware Cargo update command
+in [releasing](releasing.md), review the lockfile changes, and validate both
+toolchains. Do not raise the MSRV solely to match other repositories.
+
+## GitHub Actions
+
+Linux jobs use `ubuntu-24.04`. External actions are pinned to verified full
+commit SHAs with version comments. Use the same Rust setup action as the
+Python wrapper; it manages toolchain installation and dependency caching.
+Routine CI and mirror jobs have read-only repository permissions.
+
+Review hosted CI after action or runner changes; local checks do not verify
+runner behavior, mirror credentials, or hosting settings.
+
+## Releases
+
+Keep the existing `vMAJOR.MINOR.PATCH` tag convention and the reviewed manual
+crates.io publication process in [releasing](releasing.md). The Python wrapper
+uses numeric tags without `v`; this is a documented historical exception,
+not a reason to rewrite tags. Routine CI must not publish crates.
