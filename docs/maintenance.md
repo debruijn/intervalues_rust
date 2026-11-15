@@ -18,6 +18,13 @@ For intentional dependency updates, use the MSRV-aware Cargo update command
 in [releasing](releasing.md), review the lockfile changes, and validate both
 toolchains. Do not raise the MSRV solely to match other repositories.
 
+`defaultmap` 0.7 declares Rust 1.71 but requires `derive_more` 2, whose
+earliest stable release requires Rust 1.75. Keep `defaultmap` 0.6 until an
+MSRV-compatible dependency graph is available or the MSRV is deliberately
+revisited. Cargo's MSRV-aware resolver may still select an incompatible
+version when no compatible version satisfies a requirement, so verify builds
+with the MSRV rather than relying on resolver output alone.
+
 ## GitHub Actions
 
 Linux jobs use `ubuntu-24.04`. External actions are pinned to verified full

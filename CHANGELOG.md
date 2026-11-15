@@ -32,6 +32,7 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 - Return a typed error from `get_value_of_interval_by_parts()` when the query
   value is zero.
 - Declare Rust 1.71.0 as the MSRV and test it alongside stable in CI.
+- Upgrade `itertools` from 0.13 to 0.15.
 
 ### Fixed
 
