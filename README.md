@@ -66,7 +66,7 @@ let me know!
 
 ## Development and maintenance
 
-The crate supports Rust 1.71.0 and stable; CI builds and tests both. Stable
+The crate supports Rust 1.83.0 and stable; CI builds and tests both. Stable
 also runs formatting and Clippy checks. See
 [repository maintenance](docs/maintenance.md) for branch, mirror, and runner
 conventions, and [releasing](docs/releasing.md) for validation and manual

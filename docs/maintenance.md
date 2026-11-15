@@ -8,7 +8,7 @@ syncing; reconcile unique commits rather than forcing one host over the other.
 
 ## Toolchains and dependencies
 
-`Cargo.toml` declares Rust 1.71 as the MSRV. CI tests Rust 1.71.0 and stable,
+`Cargo.toml` declares Rust 1.83 as the MSRV. CI tests Rust 1.83.0 and stable,
 and stable runs formatting and Clippy. These toolchains are explicitly
 selected in CI rather than depending on the runner's preinstalled Rust.
 No Python interpreter or Python environment is required for this crate.
@@ -16,14 +16,13 @@ No Python interpreter or Python environment is required for this crate.
 Commit `Cargo.lock` and use `--locked` for build, test, and release validation.
 For intentional dependency updates, use the MSRV-aware Cargo update command
 in [releasing](releasing.md), review the lockfile changes, and validate both
-toolchains. Do not raise the MSRV solely to match other repositories.
+toolchains. Review any future MSRV increase as a supported-version change.
 
-`defaultmap` 0.7 declares Rust 1.71 but requires `derive_more` 2, whose
-earliest stable release requires Rust 1.75. Keep `defaultmap` 0.6 until an
-MSRV-compatible dependency graph is available or the MSRV is deliberately
-revisited. Cargo's MSRV-aware resolver may still select an incompatible
-version when no compatible version satisfies a requirement, so verify builds
-with the MSRV rather than relying on resolver output alone.
+`defaultmap` 0.7 requires `derive_more` 2, whose earliest stable release
+requires Rust 1.75; the locked version requires 1.81. Cargo's MSRV-aware
+resolver may still select an incompatible version when no compatible version
+satisfies a requirement, so verify builds with the MSRV rather than relying
+on resolver output alone.
 
 ## GitHub Actions
 

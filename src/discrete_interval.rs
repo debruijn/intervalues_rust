@@ -317,7 +317,7 @@ where
 }
 
 fn is_finite_numeric<T: ToPrimitive>(value: T) -> bool {
-    value.to_f64().map_or(true, f64::is_finite)
+    value.to_f64().is_none_or(f64::is_finite)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -774,6 +774,26 @@ mod tests {
     use chrono::{NaiveDate, Offset, TimeZone};
     use chrono_tz::America::New_York;
     use intfloat::IntFloat;
+
+    #[test]
+    fn finite_numeric_preserves_unconvertible_values() {
+        struct Unconvertible;
+
+        impl ToPrimitive for Unconvertible {
+            fn to_i64(&self) -> Option<i64> {
+                None
+            }
+
+            fn to_u64(&self) -> Option<u64> {
+                None
+            }
+        }
+
+        assert!(is_finite_numeric(Unconvertible));
+        assert!(is_finite_numeric(1.0));
+        assert!(!is_finite_numeric(f64::INFINITY));
+        assert!(!is_finite_numeric(f64::NAN));
+    }
 
     #[test]
     fn numeric_constructor_validates_count_step_and_tolerance() {

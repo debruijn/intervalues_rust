@@ -33,6 +33,9 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   value is zero.
 - Declare Rust 1.71.0 as the MSRV and test it alongside stable in CI.
 - Upgrade `itertools` from 0.13 to 0.15.
+- Raise the supported Rust minimum from 1.71.0 to 1.83.0.
+- Upgrade `defaultmap` from 0.6 to 0.7.
+- Simplify numeric finiteness checking using the new minimum's `Option` API.
 
 ### Fixed
 
