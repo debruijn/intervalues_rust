@@ -27,6 +27,9 @@ The lockfile is resolved with Rust 1.83-aware fallback; the current update
 also selects older WASI dependencies compatible with that minimum. Locked
 packages for optional or other-target dependencies may not be built by the
 standard host test suite.
+The demonstration uses `rand` 0.9: its seeded inputs differ from rand 0.8,
+so compare workloads within the same dependency version. Rand 0.10 requires
+Rust 1.85 and is not compatible with this repository's current MSRV.
 
 ## GitHub Actions
 

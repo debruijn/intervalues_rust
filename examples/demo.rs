@@ -21,7 +21,7 @@ fn main() {
 
     println!("\n(1) i32 bounds and integer values");
     let input = (0..INTERVAL_COUNT)
-        .map(|_| Interval::new(rng.gen_range(0..10_i32), rng.gen_range(0..10_i32), 1))
+        .map(|_| Interval::new(rng.random_range(0..10_i32), rng.random_range(0..10_i32), 1))
         .collect();
     time_combination(input);
 
@@ -29,8 +29,8 @@ fn main() {
     let input = (0..INTERVAL_COUNT)
         .map(|_| {
             Interval::new(
-                rng.gen_range(0..10_i32),
-                rng.gen_range(0..10_i32),
+                rng.random_range(0..10_i32),
+                rng.random_range(0..10_i32),
                 Decimal::from_f32_retain(1.5).unwrap(),
             )
         })
@@ -41,8 +41,10 @@ fn main() {
     let input = (0..INTERVAL_COUNT)
         .map(|_| {
             Interval::new(
-                Decimal::from_f32_retain(rng.gen_range(0..10_i32).to_f32().unwrap() + 0.5).unwrap(),
-                Decimal::from_f32_retain(rng.gen_range(0..10_i32).to_f32().unwrap() + 0.5).unwrap(),
+                Decimal::from_f32_retain(rng.random_range(0..10_i32).to_f32().unwrap() + 0.5)
+                    .unwrap(),
+                Decimal::from_f32_retain(rng.random_range(0..10_i32).to_f32().unwrap() + 0.5)
+                    .unwrap(),
                 Decimal::from_f32_retain(1.5).unwrap(),
             )
         })
@@ -53,8 +55,8 @@ fn main() {
     let input = (0..INTERVAL_COUNT)
         .map(|_| {
             Interval::new(
-                IntFloat::from(rng.gen_range(0..10_i32).to_f32().unwrap() + 0.5, 1),
-                IntFloat::from(rng.gen_range(0..10_i32).to_f32().unwrap() + 0.5, 1),
+                IntFloat::from(rng.random_range(0..10_i32).to_f32().unwrap() + 0.5, 1),
+                IntFloat::from(rng.random_range(0..10_i32).to_f32().unwrap() + 0.5, 1),
                 IntFloat::from(1.5, 1),
             )
         })
@@ -80,4 +82,19 @@ where
     let before = Instant::now();
     let result = combine_intervals(input);
     println!("{} in {:?}", result, before.elapsed());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_demo_sequence_is_reproducible() {
+        let mut rng = StdRng::seed_from_u64(RNG_SEED);
+        let samples: Vec<i32> = (0..20).map(|_| rng.random_range(0..10_i32)).collect();
+        assert_eq!(
+            samples,
+            [0, 2, 1, 0, 5, 8, 0, 6, 6, 2, 9, 6, 8, 3, 5, 8, 2, 1, 8, 0]
+        );
+    }
 }
