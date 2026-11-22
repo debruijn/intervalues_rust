@@ -23,6 +23,10 @@ requires Rust 1.75; the locked version requires 1.81. Cargo's MSRV-aware
 resolver may still select an incompatible version when no compatible version
 satisfies a requirement, so verify builds with the MSRV rather than relying
 on resolver output alone.
+The lockfile is resolved with Rust 1.83-aware fallback; the current update
+also selects older WASI dependencies compatible with that minimum. Locked
+packages for optional or other-target dependencies may not be built by the
+standard host test suite.
 
 ## GitHub Actions
 
