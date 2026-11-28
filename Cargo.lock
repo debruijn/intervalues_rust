@@ -187,9 +187,9 @@ dependencies = [
 
 [[package]]
 name = "intfloat"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "907c4f29622b175a76ddc698433b807b35b62c57e5b50842345bc23b2adb51db"
+checksum = "e8e6eb4a07f781238f3b6841ce6f8cffbd9591311d1f5496b13beac6dec45a9b"
 dependencies = [
  "num-traits",
 ]
