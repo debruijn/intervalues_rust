@@ -224,6 +224,43 @@ where
         false
     }
 
+    /// Return all stored intervals containing `coordinate`, in collection order.
+    pub fn find_all_containing_num(&self, coordinate: T) -> Vec<Interval<T, U>> {
+        self.intervals
+            .iter()
+            .copied()
+            .filter(|interval| interval.contains(coordinate))
+            .collect()
+    }
+
+    /// Return all stored intervals that contain the complete query interval.
+    pub fn find_all_containing_interval(&self, query: Interval<T, U>) -> Vec<Interval<T, U>> {
+        self.intervals
+            .iter()
+            .copied()
+            .filter(|interval| interval.superset(query))
+            .collect()
+    }
+
+    /// Return stored intervals containing `coordinate`, preserving sorted order.
+    pub fn filter_by_coordinate(&self, coordinate: T) -> Self {
+        Self::from_vec(self.find_all_containing_num(coordinate))
+    }
+
+    /// Return stored intervals sharing coordinates with `query`.
+    ///
+    /// Endpoint-only contact is included, matching the collection's closed
+    /// interval semantics.
+    pub fn filter_by_range(&self, query: Interval<T, U>) -> Self {
+        Self::from_vec(
+            self.intervals
+                .iter()
+                .copied()
+                .filter(|interval| interval.overlaps(&query))
+                .collect(),
+        )
+    }
+
     /// Return the covered parts of `interval`, with each value divided by its query value.
     ///
     /// Uncovered and zero-valued parts are omitted. If stored intervals overlap, the first
@@ -349,6 +386,13 @@ where
         }
         new.push(this_interval.to_base());
         new
+    }
+
+    /// Return the sum of stored interval widths, counting overlaps separately.
+    pub fn total_length(&self) -> T {
+        self.intervals
+            .iter()
+            .fold(T::zero(), |total, interval| total + interval.get_width())
     }
 }
 
@@ -524,6 +568,29 @@ mod tests {
         assert_eq!(this.get_value(2), 3);
         assert_eq!(this.get_value(3), 2);
         assert_eq!(this.get_value(4), 0);
+    }
+
+    #[test]
+    fn collection_filters_find_containing_intervals_and_measure_stored_spans() {
+        let intervals = vec![Interval::new(0, 2, 1), Interval::new(1, 3, 2)];
+        let collection = IntervalCollection::from_vec(intervals.clone());
+
+        assert_eq!(collection.total_length(), 4);
+        assert_eq!(collection.total_value(), 6);
+        assert_eq!(collection.find_all_containing_num(1), intervals);
+        assert_eq!(
+            collection.find_all_containing_interval(Interval::new(1, 2, 0)),
+            intervals
+        );
+        assert_eq!(
+            collection.filter_by_coordinate(1),
+            IntervalCollection::from_vec(intervals.clone())
+        );
+        assert_eq!(
+            collection.filter_by_range(Interval::new(3, 4, 0)),
+            IntervalCollection::from_vec(vec![Interval::new(1, 3, 2)])
+        );
+        assert_eq!(IntervalCollection::<i64, i64>::new().total_length(), 0);
     }
 
     #[test]

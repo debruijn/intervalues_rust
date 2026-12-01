@@ -27,6 +27,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   stochastic-dominance comparisons, and exact distance/divergence measures.
 - Add empirical CDF distance, one-sample goodness-of-fit simulation, and
   two-sample KS permutation testing with reproducible caller-supplied RNGs.
+- Add interval collection span totals, containment queries, and coordinate /
+  range filters.
 - Add `IntervalCollection::get_values()` for order-preserving batch lookup,
   with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval

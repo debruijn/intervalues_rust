@@ -41,6 +41,22 @@ assert_eq!(
 );
 ```
 
+`IntervalCollection` also supports overlap-aware filters and containment
+queries. `total_length()` sums each stored span separately, while
+`total_value()` weights spans by their values:
+
+```rust
+use intervalues::{Interval, IntervalCollection};
+
+let collection = IntervalCollection::from_vec(vec![
+    Interval::new(0, 2, 1),
+    Interval::new(1, 3, 2),
+]);
+assert_eq!(collection.total_length(), 4);
+assert_eq!(collection.find_all_containing_num(1).len(), 2);
+assert_eq!(collection.filter_by_range(Interval::new(3, 4, 0)).len(), 1);
+```
+
 Continuous datetime intervals retain their timezone and use elapsed time when
 measuring or combining spans:
 
