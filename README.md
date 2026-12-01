@@ -57,6 +57,21 @@ assert_eq!(collection.find_all_containing_num(1).len(), 2);
 assert_eq!(collection.filter_by_range(Interval::new(3, 4, 0)).len(), 1);
 ```
 
+For closed numeric coverage, `IntervalSet` normalizes overlapping and touching
+ranges and supports set operations. Since closed intervals cannot encode open
+subtraction boundaries, a difference retains those boundary points:
+
+```rust
+use intervalues::{BaseInterval, IntervalSet};
+
+let coverage = IntervalSet::new([BaseInterval::new(0.0, 3.0)]).unwrap();
+let exclusion = IntervalSet::new([BaseInterval::new(1.0, 2.0)]).unwrap();
+assert_eq!(
+    coverage.difference(&exclusion).segments(),
+    &[BaseInterval::new(0.0, 1.0), BaseInterval::new(2.0, 3.0)]
+);
+```
+
 Continuous datetime intervals retain their timezone and use elapsed time when
 measuring or combining spans:
 
