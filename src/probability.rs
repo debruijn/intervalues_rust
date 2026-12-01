@@ -1,5 +1,6 @@
 use crate::{BaseInterval, Interval, NumericDiscreteInterval};
 use num_traits::{Num, ToPrimitive};
+use rand::seq::SliceRandom;
 use rand::Rng;
 use std::fmt;
 
@@ -22,6 +23,12 @@ pub enum ProbabilityError {
     WeightCountMismatch,
     /// Conditioning retained no probability mass.
     ZeroProbabilityRange,
+    /// An empirical diagnostic requires at least one observation per sample.
+    EmptySamples,
+    /// Sample observations must be finite.
+    InvalidSample,
+    /// A simulation or permutation count must be positive.
+    InvalidSimulationCount,
     /// A calculated statistic is outside the representable floating-point range.
     NonFiniteResult,
 }
@@ -37,6 +44,9 @@ impl fmt::Display for ProbabilityError {
             Self::InvalidRange => "range bounds must not be NaN or reversed",
             Self::WeightCountMismatch => "mixture weights must match the number of PDFs",
             Self::ZeroProbabilityRange => "conditioning range has zero probability",
+            Self::EmptySamples => "samples must not be empty",
+            Self::InvalidSample => "sample observations must be finite",
+            Self::InvalidSimulationCount => "simulation count must be positive",
             Self::NonFiniteResult => "distribution calculation produced a non-finite result",
         };
         f.write_str(message)
@@ -633,6 +643,92 @@ impl IntervalPdf {
             .collect()
     }
 
+    /// Return the one-sample Kolmogorov-Smirnov distance from observations to this PDF.
+    ///
+    /// This descriptive statistic is not a p-value. For valid inference, the
+    /// PDF must be specified independently of these observations.
+    pub fn empirical_cdf_distance(&self, samples: &[f64]) -> Result<f64, ProbabilityError> {
+        validate_samples(samples)?;
+        let mut ordered = samples.to_vec();
+        ordered.sort_by(f64::total_cmp);
+
+        let size = ordered.len() as f64;
+        let mut distance = 0.0_f64;
+        let mut index = 0;
+        while index < ordered.len() {
+            let value = ordered[index];
+            let mut after = index + 1;
+            while after < ordered.len() && ordered[after] == value {
+                after += 1;
+            }
+            let expected = self.cumulative(value)?;
+            distance = distance
+                .max((index as f64 / size - expected).abs())
+                .max((after as f64 / size - expected).abs());
+            index = after;
+        }
+        Ok(distance)
+    }
+
+    /// Return the empirical KS statistic and its Monte Carlo goodness-of-fit p-value.
+    ///
+    /// The null assumes this PDF was fully specified independently of the
+    /// observed sample. If parameters were estimated from those observations,
+    /// the fitting process must also be repeated in every simulation for a
+    /// calibrated p-value.
+    pub fn goodness_of_fit_test<R: Rng + ?Sized>(
+        &self,
+        samples: &[f64],
+        simulations: usize,
+        rng: &mut R,
+    ) -> Result<(f64, f64), ProbabilityError> {
+        validate_samples(samples)?;
+        validate_simulation_count(simulations)?;
+        let observed = self.empirical_cdf_distance(samples)?;
+        let mut exceedances = 0_usize;
+        for _ in 0..simulations {
+            let simulated = self.sample(samples.len(), rng);
+            if self.empirical_cdf_distance(&simulated)? >= observed {
+                exceedances += 1;
+            }
+        }
+        Ok((
+            observed,
+            (exceedances as f64 + 1.0) / (simulations as f64 + 1.0),
+        ))
+    }
+
+    /// Return the two-sample KS statistic and its Monte Carlo permutation p-value.
+    ///
+    /// Under the null, pooled observations are exchangeable between the
+    /// samples. The p-value uses the plus-one correction.
+    pub fn two_sample_ks_test<R: Rng + ?Sized>(
+        samples_a: &[f64],
+        samples_b: &[f64],
+        permutations: usize,
+        rng: &mut R,
+    ) -> Result<(f64, f64), ProbabilityError> {
+        validate_samples(samples_a)?;
+        validate_samples(samples_b)?;
+        validate_simulation_count(permutations)?;
+
+        let observed = two_sample_ks_statistic(samples_a, samples_b);
+        let first_size = samples_a.len();
+        let mut pooled: Vec<_> = samples_a.iter().chain(samples_b).copied().collect();
+        let mut exceedances = 0_usize;
+        for _ in 0..permutations {
+            pooled.shuffle(rng);
+            let statistic = two_sample_ks_statistic(&pooled[..first_size], &pooled[first_size..]);
+            if statistic >= observed {
+                exceedances += 1;
+            }
+        }
+        Ok((
+            observed,
+            (exceedances as f64 + 1.0) / (permutations as f64 + 1.0),
+        ))
+    }
+
     /// Draw `count` samples using a caller-provided random number generator.
     pub fn sample<R: Rng + ?Sized>(&self, count: usize, rng: &mut R) -> Vec<f64> {
         (0..count)
@@ -845,6 +941,56 @@ fn finite_nonnegative_sum(values: impl IntoIterator<Item = f64>) -> Result<f64, 
     compensated_sum(values)
         .filter(|sum| *sum >= 0.0)
         .ok_or(ProbabilityError::NonFiniteResult)
+}
+
+fn validate_samples(samples: &[f64]) -> Result<(), ProbabilityError> {
+    if samples.is_empty() {
+        return Err(ProbabilityError::EmptySamples);
+    }
+    if samples.iter().any(|sample| !sample.is_finite()) {
+        return Err(ProbabilityError::InvalidSample);
+    }
+    Ok(())
+}
+
+fn validate_simulation_count(count: usize) -> Result<(), ProbabilityError> {
+    if count == 0 {
+        Err(ProbabilityError::InvalidSimulationCount)
+    } else {
+        Ok(())
+    }
+}
+
+fn two_sample_ks_statistic(samples_a: &[f64], samples_b: &[f64]) -> f64 {
+    let mut ordered_a = samples_a.to_vec();
+    let mut ordered_b = samples_b.to_vec();
+    ordered_a.sort_by(f64::total_cmp);
+    ordered_b.sort_by(f64::total_cmp);
+
+    let (size_a, size_b) = (ordered_a.len() as f64, ordered_b.len() as f64);
+    let (mut index_a, mut index_b, mut count_a, mut count_b) = (0, 0, 0, 0);
+    let mut distance = 0.0_f64;
+    while index_a < ordered_a.len() || index_b < ordered_b.len() {
+        let value = if index_b >= ordered_b.len()
+            || (index_a < ordered_a.len() && ordered_a[index_a] <= ordered_b[index_b])
+        {
+            ordered_a[index_a]
+        } else {
+            ordered_b[index_b]
+        };
+        let before = (count_a as f64 / size_a) - (count_b as f64 / size_b);
+        while index_a < ordered_a.len() && ordered_a[index_a] == value {
+            index_a += 1;
+            count_a += 1;
+        }
+        while index_b < ordered_b.len() && ordered_b[index_b] == value {
+            index_b += 1;
+            count_b += 1;
+        }
+        let after = (count_a as f64 / size_a) - (count_b as f64 / size_b);
+        distance = distance.max(before.abs()).max(after.abs());
+    }
+    distance
 }
 
 #[cfg(test)]
@@ -1121,6 +1267,103 @@ mod tests {
         assert_eq!(
             left.quantile_difference(&right, &[f64::NAN]),
             Err(ProbabilityError::InvalidProbability)
+        );
+    }
+
+    #[test]
+    fn empirical_cdf_distance_matches_known_and_tied_statistics() {
+        let uniform = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 1.0)]).unwrap();
+        close(
+            uniform.empirical_cdf_distance(&[0.25, 0.5, 0.75]).unwrap(),
+            0.25,
+        );
+
+        let gapped = IntervalPdf::from_base_intervals([
+            BaseInterval::new(0.0, 1.0),
+            BaseInterval::new(2.0, 3.0),
+        ])
+        .unwrap();
+        close(
+            gapped.empirical_cdf_distance(&[0.5, 0.5, 2.5]).unwrap(),
+            5.0 / 12.0,
+        );
+    }
+
+    #[test]
+    fn one_sample_goodness_of_fit_is_seeded_and_uses_plus_one_correction() {
+        let uniform = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 1.0)]).unwrap();
+        let observations = [0.1, 0.2, 0.3, 0.4];
+        let mut first_rng = StdRng::seed_from_u64(123);
+        let mut second_rng = StdRng::seed_from_u64(123);
+
+        let first = uniform
+            .goodness_of_fit_test(&observations, 49, &mut first_rng)
+            .unwrap();
+        let second = uniform
+            .goodness_of_fit_test(&observations, 49, &mut second_rng)
+            .unwrap();
+        assert_eq!(first, second);
+        close(
+            first.0,
+            uniform.empirical_cdf_distance(&observations).unwrap(),
+        );
+        assert!((1.0 / 50.0..=1.0).contains(&first.1));
+    }
+
+    #[test]
+    fn two_sample_ks_permutation_test_is_seeded_and_handles_ties() {
+        let first_sample = [0.0, 0.0, 1.0];
+        let second_sample = [0.0, 1.0, 1.0];
+        let mut first_rng = StdRng::seed_from_u64(456);
+        let mut second_rng = StdRng::seed_from_u64(456);
+
+        let first =
+            IntervalPdf::two_sample_ks_test(&first_sample, &second_sample, 99, &mut first_rng)
+                .unwrap();
+        let second =
+            IntervalPdf::two_sample_ks_test(&first_sample, &second_sample, 99, &mut second_rng)
+                .unwrap();
+        assert_eq!(first, second);
+        close(first.0, 1.0 / 3.0);
+        assert!((1.0 / 100.0..=1.0).contains(&first.1));
+    }
+
+    #[test]
+    fn sample_diagnostics_reject_empty_non_finite_samples_and_zero_iterations() {
+        let uniform = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 1.0)]).unwrap();
+        assert_eq!(
+            uniform.empirical_cdf_distance(&[]),
+            Err(ProbabilityError::EmptySamples)
+        );
+        assert_eq!(
+            uniform.empirical_cdf_distance(&[f64::NAN]),
+            Err(ProbabilityError::InvalidSample)
+        );
+        assert_eq!(
+            uniform.empirical_cdf_distance(&[f64::INFINITY]),
+            Err(ProbabilityError::InvalidSample)
+        );
+
+        let mut rng = StdRng::seed_from_u64(1);
+        assert_eq!(
+            uniform.goodness_of_fit_test(&[0.5], 0, &mut rng),
+            Err(ProbabilityError::InvalidSimulationCount)
+        );
+        assert_eq!(
+            uniform.goodness_of_fit_test(&[f64::NAN], 1, &mut rng),
+            Err(ProbabilityError::InvalidSample)
+        );
+        assert_eq!(
+            IntervalPdf::two_sample_ks_test(&[0.0], &[], 1, &mut rng),
+            Err(ProbabilityError::EmptySamples)
+        );
+        assert_eq!(
+            IntervalPdf::two_sample_ks_test(&[0.0], &[f64::INFINITY], 1, &mut rng),
+            Err(ProbabilityError::InvalidSample)
+        );
+        assert_eq!(
+            IntervalPdf::two_sample_ks_test(&[0.0], &[1.0], 0, &mut rng),
+            Err(ProbabilityError::InvalidSimulationCount)
         );
     }
 

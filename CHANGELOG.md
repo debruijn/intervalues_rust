@@ -25,6 +25,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   foundations with probability queries, summaries, quantiles, and sampling.
 - Add PDF mixtures, conditioning, aligned comparison segments, quantile and
   stochastic-dominance comparisons, and exact distance/divergence measures.
+- Add empirical CDF distance, one-sample goodness-of-fit simulation, and
+  two-sample KS permutation testing with reproducible caller-supplied RNGs.
 - Add `IntervalCollection::get_values()` for order-preserving batch lookup,
   with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval

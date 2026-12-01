@@ -174,6 +174,29 @@ let mixture = IntervalPdf::mixture(&[first, second], Some(&[3.0, 1.0])).unwrap()
 assert!((mixture.total_mass() - 1.0).abs() < 1e-12);
 ```
 
+Sample diagnostics include the empirical one-sample CDF distance and
+Monte-Carlo-calibrated one- and two-sample KS tests. Pass an RNG explicitly
+for reproducible simulations; the goodness-of-fit test assumes the PDF was
+specified independently of the observations:
+
+```rust
+use intervalues::{BaseInterval, IntervalPdf};
+use rand::{rngs::StdRng, SeedableRng};
+
+let pdf = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 1.0)]).unwrap();
+let samples = [0.25, 0.5, 0.75];
+assert!((pdf.empirical_cdf_distance(&samples).unwrap() - 0.25).abs() < 1e-12);
+
+let mut rng = StdRng::seed_from_u64(42);
+let (statistic, p_value) = pdf.goodness_of_fit_test(&samples, 999, &mut rng).unwrap();
+assert!((statistic - 0.25).abs() < 1e-12);
+assert!((0.001..=1.0).contains(&p_value));
+
+let (two_sample_statistic, _) =
+    IntervalPdf::two_sample_ks_test(&[0.0, 0.0, 1.0], &[0.0, 1.0, 1.0], 99, &mut rng).unwrap();
+assert!((two_sample_statistic - 1.0 / 3.0).abs() < 1e-12);
+```
+
 The repository also includes a large, deterministic demonstration of supported
 numeric types. Run it from a checkout with `cargo run --example demo`.
 The lookup benchmark can be run with
