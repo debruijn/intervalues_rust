@@ -34,6 +34,7 @@ mod function_interval;
 mod interval;
 mod interval_collection;
 mod interval_map;
+mod priority_interval_map;
 
 pub use crate::base_interval::BaseInterval;
 pub use crate::combine_discrete::{
@@ -57,4 +58,9 @@ pub use crate::interval::Interval;
 pub use crate::interval_collection::{IntervalCollection, IntervalCollectionError};
 pub use crate::interval_map::{
     combine_maps, resolve_maps, IntervalMap, IntervalMapCoordinate, IntervalMapError, MapInterval,
+};
+pub use crate::priority_interval_map::{
+    PriorityIntervalMap, PriorityIntervalMapError, PriorityLookupResult,
+    PriorityResolutionExplanation, PrioritySourceHandle, PrioritySourceMap, SharedIntervalMap,
+    SharedPriorityIntervalMap, TiePolicy,
 };

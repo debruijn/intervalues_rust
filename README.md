@@ -109,6 +109,33 @@ assert_eq!(map.get(&5).unwrap(), Some(&"available"));
 assert_eq!(map.get(&10).unwrap(), Some(&"off"));
 ```
 
+For layered overrides, `PriorityIntervalMap` resolves the highest-priority
+explicit coverage first; gaps in a higher-priority source fall through to
+lower-priority sources:
+
+```rust
+use intervalues::{IntervalMap, PriorityIntervalMap, SharedIntervalMap, TiePolicy};
+use std::{cell::RefCell, rc::Rc};
+
+let base: SharedIntervalMap<i64, &str> = Rc::new(RefCell::new(IntervalMap::default()));
+base.borrow_mut().assign(0, 10, "available").unwrap();
+let override_map: SharedIntervalMap<i64, &str> =
+    Rc::new(RefCell::new(IntervalMap::default()));
+override_map
+    .borrow_mut()
+    .assign(3, 5, "maintenance")
+    .unwrap();
+
+let mut resolver =
+    PriorityIntervalMap::<i64, &str>::new(Some("off"), TiePolicy::First);
+resolver.add_interval_map(base, 1.0, None).unwrap();
+resolver.add_interval_map(override_map, 2.0, None).unwrap();
+
+assert_eq!(resolver.lookup(&4).unwrap(), Some("maintenance"));
+assert_eq!(resolver.lookup(&6).unwrap(), Some("available"));
+assert_eq!(resolver.lookup(&10).unwrap(), Some("off"));
+```
+
 The repository also includes a large, deterministic demonstration of supported
 numeric types. Run it from a checkout with `cargo run --example demo`.
 The lookup benchmark can be run with
