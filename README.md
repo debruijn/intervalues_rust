@@ -76,4 +76,33 @@ publication instructions.
 Licensed under either of Apache License, Version 2.0 or MIT license at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this crate by you, as 
-defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions. 
+defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions. Continuous datetime intervals retain their timezone and use elapsed time when
+measuring or combining spans:
+
+```rust
+use chrono::TimeZone;
+use intervalues::{
+    combine_datetime_intervals_meter, DateTimeCoordinate, DateTimeInterval,
+};
+
+let start = DateTimeCoordinate::Iana(
+    chrono_tz::America::New_York
+        .with_ymd_and_hms(2024, 3, 10, 1, 30, 0)
+        .unwrap(),
+);
+let stop = DateTimeCoordinate::Iana(
+    chrono_tz::America::New_York
+        .with_ymd_and_hms(2024, 3, 10, 3, 30, 0)
+        .unwrap(),
+);
+let interval = DateTimeInterval::new(start, stop, 2.0).unwrap();
+assert_eq!(interval.elapsed(), chrono::TimeDelta::hours(1));
+
+let meter = combine_datetime_intervals_meter(vec![interval]).unwrap();
+let query = DateTimeCoordinate::Iana(
+    chrono_tz::America::New_York
+        .with_ymd_and_hms(2024, 3, 10, 3, 0, 0)
+        .unwrap(),
+);
+assert_eq!(meter.get_value(&query).unwrap(), 2.0);
+```

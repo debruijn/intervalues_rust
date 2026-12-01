@@ -94,3 +94,5 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 ### Added
 
 - Initial release of the valued integer-interval combination prototype.
+- Add continuous datetime intervals, timezone conversion, and datetime meter,
+  counter, and set combiners.

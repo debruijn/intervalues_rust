@@ -45,3 +45,10 @@ pub use crate::discrete_interval::{
 };
 pub use crate::interval::Interval;
 pub use crate::interval_collection::{IntervalCollection, IntervalCollectionError};
+mod datetime_collection;
+mod datetime_interval;
+pub use crate::datetime_collection::{
+    combine_datetime_intervals_counter, combine_datetime_intervals_meter,
+    combine_datetime_intervals_set, DateTimeIntervalCollection,
+};
+pub use crate::datetime_interval::{DateTimeInterval, DateTimeIntervalError, DateTimeTimeZone};
