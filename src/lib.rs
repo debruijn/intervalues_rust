@@ -27,7 +27,10 @@
 mod base_interval;
 mod combine_discrete;
 mod combine_intervals;
+mod datetime_collection;
+mod datetime_interval;
 mod discrete_interval;
+mod function_interval;
 mod interval;
 mod interval_collection;
 
@@ -38,17 +41,16 @@ pub use crate::combine_discrete::{
     combine_numeric_discrete_meter, combine_numeric_discrete_set,
 };
 pub use crate::combine_intervals::{combine_as_set, combine_intervals};
-pub use crate::discrete_interval::{
-    DateTimeCoordinate, DateTimeDiscreteCollection, DateTimeDiscreteInterval,
-    DiscreteIntervalError, NumericDiscreteCollection, NumericDiscreteInterval,
-    DEFAULT_ALIGNMENT_TOLERANCE,
-};
-pub use crate::interval::Interval;
-pub use crate::interval_collection::{IntervalCollection, IntervalCollectionError};
-mod datetime_collection;
-mod datetime_interval;
 pub use crate::datetime_collection::{
     combine_datetime_intervals_counter, combine_datetime_intervals_meter,
     combine_datetime_intervals_set, DateTimeIntervalCollection,
 };
 pub use crate::datetime_interval::{DateTimeInterval, DateTimeIntervalError, DateTimeTimeZone};
+pub use crate::discrete_interval::{
+    DateTimeCoordinate, DateTimeDiscreteCollection, DateTimeDiscreteInterval,
+    DiscreteIntervalError, NumericDiscreteCollection, NumericDiscreteInterval,
+    DEFAULT_ALIGNMENT_TOLERANCE,
+};
+pub use crate::function_interval::{FunctionInterval, FunctionIntervalError, IntervalFunction};
+pub use crate::interval::Interval;
+pub use crate::interval_collection::{IntervalCollection, IntervalCollectionError};

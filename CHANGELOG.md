@@ -14,6 +14,9 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 
 ### Added
 
+- Add continuous datetime intervals, timezone conversion, and datetime meter,
+  counter, and set combiners.
+- Add bounded function intervals and piecewise function evaluation.
 - Add `IntervalCollection::get_values()` for order-preserving batch lookup,
   with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval
@@ -94,5 +97,3 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 ### Added
 
 - Initial release of the valued integer-interval combination prototype.
-- Add continuous datetime intervals, timezone conversion, and datetime meter,
-  counter, and set combiners.
