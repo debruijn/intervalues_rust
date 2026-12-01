@@ -93,6 +93,22 @@ assert_eq!(profile.evaluate(1.0), Ok(10.0));
 assert_eq!(profile.evaluate(4.0), Ok(0.0));
 ```
 
+For replacement-oriented mappings, `IntervalMap` uses half-open ranges,
+preserves defaults only for uncovered coordinates, and merges adjacent equal
+payloads:
+
+```rust
+use intervalues::IntervalMap;
+
+let mut map = IntervalMap::<i64, &str>::new(Some("off"));
+map.assign(0, 10, "available").unwrap();
+map.assign(3, 5, "maintenance").unwrap();
+
+assert_eq!(map.get(&4).unwrap(), Some(&"maintenance"));
+assert_eq!(map.get(&5).unwrap(), Some(&"available"));
+assert_eq!(map.get(&10).unwrap(), Some(&"off"));
+```
+
 The repository also includes a large, deterministic demonstration of supported
 numeric types. Run it from a checkout with `cargo run --example demo`.
 The lookup benchmark can be run with

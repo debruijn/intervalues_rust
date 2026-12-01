@@ -33,6 +33,7 @@ mod discrete_interval;
 mod function_interval;
 mod interval;
 mod interval_collection;
+mod interval_map;
 
 pub use crate::base_interval::BaseInterval;
 pub use crate::combine_discrete::{
@@ -54,3 +55,6 @@ pub use crate::discrete_interval::{
 pub use crate::function_interval::{FunctionInterval, FunctionIntervalError, IntervalFunction};
 pub use crate::interval::Interval;
 pub use crate::interval_collection::{IntervalCollection, IntervalCollectionError};
+pub use crate::interval_map::{
+    combine_maps, resolve_maps, IntervalMap, IntervalMapCoordinate, IntervalMapError, MapInterval,
+};

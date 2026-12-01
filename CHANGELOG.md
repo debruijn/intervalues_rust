@@ -17,6 +17,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 - Add continuous datetime intervals, timezone conversion, and datetime meter,
   counter, and set combiners.
 - Add bounded function intervals and piecewise function evaluation.
+- Add generic interval maps with replacement, reset, lookup, resolution, and
+  map-combination operations.
 - Add `IntervalCollection::get_values()` for order-preserving batch lookup,
   with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval
