@@ -136,6 +136,30 @@ assert_eq!(resolver.lookup(&6).unwrap(), Some("available"));
 assert_eq!(resolver.lookup(&10).unwrap(), Some("off"));
 ```
 
+Probability distributions use separate continuous-density and discrete-mass
+types. A PDF normalizes interval weights by weighted length; a PMF converts
+discrete runs to normalized point masses:
+
+```rust
+use intervalues::{Interval, IntervalPdf, IntervalPmf, NumericDiscreteInterval};
+
+let pdf = IntervalPdf::new([
+    Interval::new(0.0, 1.0, 1.0),
+    Interval::new(2.0, 4.0, 2.0),
+])
+.unwrap();
+assert!((pdf.probability_between(0.0, 1.0).unwrap() - 0.2).abs() < 1e-12);
+assert_eq!(pdf.mean().unwrap(), 2.5);
+
+let run = NumericDiscreteInterval::new(0_i64, 3, 1_i64, 1.0).unwrap();
+let pmf = IntervalPmf::from_discrete_intervals(&[run]).unwrap();
+assert!((pmf.mass_at(1.0).unwrap() - 1.0 / 3.0).abs() < 1e-12);
+```
+
+Both distributions support quantiles and sampling with a caller-provided
+`rand` RNG; PDFs also expose moments, credible intervals, and highest-density
+regions.
+
 The repository also includes a large, deterministic demonstration of supported
 numeric types. Run it from a checkout with `cargo run --example demo`.
 The lookup benchmark can be run with

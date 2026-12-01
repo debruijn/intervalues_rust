@@ -35,6 +35,7 @@ mod interval;
 mod interval_collection;
 mod interval_map;
 mod priority_interval_map;
+mod probability;
 
 pub use crate::base_interval::BaseInterval;
 pub use crate::combine_discrete::{
@@ -64,3 +65,4 @@ pub use crate::priority_interval_map::{
     PriorityResolutionExplanation, PrioritySourceHandle, PrioritySourceMap, SharedIntervalMap,
     SharedPriorityIntervalMap, TiePolicy,
 };
+pub use crate::probability::{IntervalPdf, IntervalPmf, PdfSegment, ProbabilityError};

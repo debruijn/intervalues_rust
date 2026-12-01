@@ -21,6 +21,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   map-combination operations.
 - Add live priority-map resolution with configurable ties, nested sources,
   provenance, active regions, and independent snapshots.
+- Add normalized continuous `IntervalPdf` and discrete `IntervalPmf`
+  foundations with probability queries, summaries, quantiles, and sampling.
 - Add `IntervalCollection::get_values()` for order-preserving batch lookup,
   with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval
