@@ -158,7 +158,21 @@ assert!((pmf.mass_at(1.0).unwrap() - 1.0 / 3.0).abs() < 1e-12);
 
 Both distributions support quantiles and sampling with a caller-provided
 `rand` RNG; PDFs also expose moments, credible intervals, and highest-density
-regions.
+regions. PDFs can also be mixed, conditioned to a range, and compared using
+Kolmogorov, Wasserstein-1, total variation, overlap, Hellinger,
+Jensen-Shannon, and directed KL measures:
+
+```rust
+use intervalues::{BaseInterval, IntervalPdf};
+
+let first = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 2.0)]).unwrap();
+let second = IntervalPdf::from_base_intervals([BaseInterval::new(1.0, 3.0)]).unwrap();
+assert!((first.wasserstein_distance(&second).unwrap() - 1.0).abs() < 1e-12);
+assert!((first.total_variation_distance(&second).unwrap() - 0.5).abs() < 1e-12);
+
+let mixture = IntervalPdf::mixture(&[first, second], Some(&[3.0, 1.0])).unwrap();
+assert!((mixture.total_mass() - 1.0).abs() < 1e-12);
+```
 
 The repository also includes a large, deterministic demonstration of supported
 numeric types. Run it from a checkout with `cargo run --example demo`.

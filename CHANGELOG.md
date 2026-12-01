@@ -23,6 +23,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   provenance, active regions, and independent snapshots.
 - Add normalized continuous `IntervalPdf` and discrete `IntervalPmf`
   foundations with probability queries, summaries, quantiles, and sampling.
+- Add PDF mixtures, conditioning, aligned comparison segments, quantile and
+  stochastic-dominance comparisons, and exact distance/divergence measures.
 - Add `IntervalCollection::get_values()` for order-preserving batch lookup,
   with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval

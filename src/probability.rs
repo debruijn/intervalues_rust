@@ -18,6 +18,10 @@ pub enum ProbabilityError {
     InvalidProbability,
     /// A range must have non-NaN, non-reversed bounds.
     InvalidRange,
+    /// Mixture weights must have one entry per component.
+    WeightCountMismatch,
+    /// Conditioning retained no probability mass.
+    ZeroProbabilityRange,
     /// A calculated statistic is outside the representable floating-point range.
     NonFiniteResult,
 }
@@ -31,6 +35,8 @@ impl fmt::Display for ProbabilityError {
             Self::InvalidTotalMass => "distribution must have finite, positive total mass",
             Self::InvalidProbability => "probability must be finite and in the supported range",
             Self::InvalidRange => "range bounds must not be NaN or reversed",
+            Self::WeightCountMismatch => "mixture weights must match the number of PDFs",
+            Self::ZeroProbabilityRange => "conditioning range has zero probability",
             Self::NonFiniteResult => "distribution calculation produced a non-finite result",
         };
         f.write_str(message)
@@ -46,6 +52,9 @@ pub struct PdfSegment {
     stop: f64,
     density: f64,
 }
+
+/// Aligned `(start, stop, density_self, density_other, cdf_self, cdf_other)` data.
+pub type PdfComparisonSegment = (f64, f64, f64, f64, f64, f64);
 
 impl PdfSegment {
     /// Return the inclusive lower coordinate of this segment.
@@ -353,6 +362,277 @@ impl IntervalPdf {
         Ok(selected)
     }
 
+    /// Return a weighted mixture of normalized PDFs.
+    ///
+    /// Omitted weights assign equal weight to each component. Finite
+    /// non-negative weights are scaled before combining to avoid overflow;
+    /// at least one weight must be positive.
+    pub fn mixture(
+        distributions: &[Self],
+        weights: Option<&[f64]>,
+    ) -> Result<Self, ProbabilityError> {
+        if distributions.is_empty() {
+            return Err(ProbabilityError::EmptyDistribution);
+        }
+        let weights = match weights {
+            Some(weights) if weights.len() != distributions.len() => {
+                return Err(ProbabilityError::WeightCountMismatch);
+            }
+            Some(weights) => weights.to_vec(),
+            None => vec![1.0; distributions.len()],
+        };
+        if weights
+            .iter()
+            .any(|weight| !weight.is_finite() || *weight < 0.0)
+        {
+            return Err(ProbabilityError::InvalidWeight);
+        }
+        let scale = weights.iter().copied().fold(0.0_f64, f64::max);
+        if scale == 0.0 {
+            return Err(ProbabilityError::InvalidTotalMass);
+        }
+
+        let intervals = distributions
+            .iter()
+            .zip(weights)
+            .filter(|(_, weight)| *weight > 0.0)
+            .flat_map(|(pdf, weight)| {
+                let weight = weight / scale;
+                pdf.segments.iter().map(move |segment| {
+                    Interval::new(segment.start, segment.stop, segment.density * weight)
+                })
+            });
+        Self::new(intervals)
+    }
+
+    /// Return this PDF conditioned to lie within `[start, stop]`.
+    ///
+    /// Infinite bounds are allowed; NaN, reversed, equal, and zero-probability
+    /// ranges are rejected.
+    pub fn condition(&self, start: f64, stop: f64) -> Result<Self, ProbabilityError> {
+        if start.is_nan() || stop.is_nan() || stop < start {
+            return Err(ProbabilityError::InvalidRange);
+        }
+        if start == stop {
+            return Err(ProbabilityError::ZeroProbabilityRange);
+        }
+
+        let intervals: Vec<_> = self
+            .segments
+            .iter()
+            .filter_map(|segment| {
+                let clipped_start = segment.start.max(start);
+                let clipped_stop = segment.stop.min(stop);
+                (clipped_start < clipped_stop)
+                    .then(|| Interval::new(clipped_start, clipped_stop, segment.density))
+            })
+            .collect();
+        if intervals.is_empty() {
+            return Err(ProbabilityError::ZeroProbabilityRange);
+        }
+        Self::new(intervals).map_err(|error| {
+            if error == ProbabilityError::InvalidTotalMass {
+                ProbabilityError::ZeroProbabilityRange
+            } else {
+                error
+            }
+        })
+    }
+
+    /// Return aligned density and CDF values over the combined support.
+    ///
+    /// Tuples have the shape `(start, stop, density_self, density_other,
+    /// cdf_self_at_start, cdf_other_at_start)`. Gaps inside the combined
+    /// support are included; regions outside both supports are omitted.
+    pub fn comparison_segments(
+        &self,
+        other: &Self,
+    ) -> Result<Vec<PdfComparisonSegment>, ProbabilityError> {
+        self.aligned_density_segments(other)?
+            .into_iter()
+            .map(|(start, stop, density_self, density_other)| {
+                Ok((
+                    start,
+                    stop,
+                    density_self,
+                    density_other,
+                    self.cumulative(start)?,
+                    other.cumulative(start)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Return quantile differences `(p, Q_self(p) - Q_other(p))`.
+    pub fn quantile_difference(
+        &self,
+        other: &Self,
+        probabilities: &[f64],
+    ) -> Result<Vec<(f64, f64)>, ProbabilityError> {
+        for &probability in probabilities {
+            validate_probability(probability, true)?;
+        }
+        probabilities
+            .iter()
+            .map(|&probability| {
+                Ok((
+                    probability,
+                    self.quantile(probability)? - other.quantile(probability)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Return whether `self` is first-order stochastically no larger than `other`.
+    ///
+    /// Strict dominance additionally requires a strictly greater CDF at some
+    /// support boundary.
+    pub fn first_order_stochastically_dominates(
+        &self,
+        other: &Self,
+        strict: bool,
+    ) -> Result<bool, ProbabilityError> {
+        let segments = self.aligned_density_segments(other)?;
+        let mut differences = Vec::with_capacity(segments.len() * 2);
+        for (start, stop, _, _) in segments {
+            differences.push(self.cumulative(start)? - other.cumulative(start)?);
+            differences.push(self.cumulative(stop)? - other.cumulative(stop)?);
+        }
+        let dominates = differences.iter().all(|difference| *difference >= -1e-12);
+        Ok(dominates && (!strict || differences.iter().any(|difference| *difference > 1e-12)))
+    }
+
+    /// Return the Kolmogorov distance, the maximum absolute CDF difference.
+    pub fn kolmogorov_distance(&self, other: &Self) -> Result<f64, ProbabilityError> {
+        let segments = self.aligned_density_segments(other)?;
+        let mut distance = 0.0_f64;
+        for (start, stop, _, _) in segments {
+            distance = distance
+                .max((self.cumulative(start)? - other.cumulative(start)?).abs())
+                .max((self.cumulative(stop)? - other.cumulative(stop)?).abs());
+        }
+        Ok(distance)
+    }
+
+    /// Return the exact one-dimensional Wasserstein-1 distance.
+    pub fn wasserstein_distance(&self, other: &Self) -> Result<f64, ProbabilityError> {
+        let areas = self
+            .aligned_density_segments(other)?
+            .into_iter()
+            .map(|(start, stop, _, _)| {
+                let left = self.cumulative(start)? - other.cumulative(start)?;
+                let right = self.cumulative(stop)? - other.cumulative(stop)?;
+                let width = stop - start;
+                let (left_abs, right_abs) = (left.abs(), right.abs());
+                let area = if left * right < 0.0 {
+                    width * (left_abs.powi(2) + right_abs.powi(2)) / (2.0 * (left_abs + right_abs))
+                } else {
+                    width * (left_abs + right_abs) / 2.0
+                };
+                Ok(area)
+            })
+            .collect::<Result<Vec<_>, ProbabilityError>>()?;
+        compensated_sum(areas)
+            .filter(|distance| *distance >= 0.0)
+            .ok_or(ProbabilityError::NonFiniteResult)
+    }
+
+    /// Return one half of the integrated absolute density difference.
+    pub fn total_variation_distance(&self, other: &Self) -> Result<f64, ProbabilityError> {
+        let areas = self
+            .aligned_density_segments(other)?
+            .into_iter()
+            .map(|(start, stop, left, right)| (stop - start) * (left - right).abs());
+        finite_nonnegative_sum(areas).map(|area| area / 2.0)
+    }
+
+    /// Return the integral of the pointwise minimum density.
+    pub fn overlap_coefficient(&self, other: &Self) -> Result<f64, ProbabilityError> {
+        let areas = self
+            .aligned_density_segments(other)?
+            .into_iter()
+            .map(|(start, stop, left, right)| (stop - start) * left.min(right));
+        finite_nonnegative_sum(areas)
+    }
+
+    /// Return the Hellinger distance on the conventional `[0, 1]` scale.
+    pub fn hellinger_distance(&self, other: &Self) -> Result<f64, ProbabilityError> {
+        let terms =
+            self.aligned_density_segments(other)?
+                .into_iter()
+                .map(|(start, stop, left, right)| {
+                    0.5 * (stop - start) * (left.sqrt() - right.sqrt()).powi(2)
+                });
+        Ok(finite_nonnegative_sum(terms)?.sqrt())
+    }
+
+    /// Return the symmetric Jensen-Shannon divergence in natural-log units.
+    pub fn jensen_shannon_divergence(&self, other: &Self) -> Result<f64, ProbabilityError> {
+        let terms = self.aligned_density_segments(other)?.into_iter().flat_map(
+            |(start, stop, left, right)| {
+                let midpoint = left / 2.0 + right / 2.0;
+                let width = stop - start;
+                [
+                    (left > 0.0).then(|| 0.5 * width * left * (left.ln() - midpoint.ln())),
+                    (right > 0.0).then(|| 0.5 * width * right * (right.ln() - midpoint.ln())),
+                ]
+                .into_iter()
+                .flatten()
+            },
+        );
+        compensated_sum(terms)
+            .map(|divergence| divergence.max(0.0))
+            .ok_or(ProbabilityError::NonFiniteResult)
+    }
+
+    /// Return the directed Kullback-Leibler divergence `D_KL(self || other)`.
+    ///
+    /// Returns infinity when `other` has zero density over positive mass in
+    /// `self`.
+    pub fn kl_divergence(&self, other: &Self) -> Result<f64, ProbabilityError> {
+        let mut terms = Vec::new();
+        for (start, stop, left, right) in self.aligned_density_segments(other)? {
+            if left == 0.0 {
+                continue;
+            }
+            if right == 0.0 {
+                return Ok(f64::INFINITY);
+            }
+            terms.push((stop - start) * left * (left.ln() - right.ln()));
+        }
+        compensated_sum(terms)
+            .map(|divergence| divergence.max(0.0))
+            .ok_or(ProbabilityError::NonFiniteResult)
+    }
+
+    fn aligned_density_segments(
+        &self,
+        other: &Self,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, ProbabilityError> {
+        let mut boundaries: Vec<_> = self
+            .segments
+            .iter()
+            .chain(&other.segments)
+            .flat_map(|segment| [segment.start, segment.stop])
+            .collect();
+        boundaries.sort_by(f64::total_cmp);
+        boundaries.dedup_by(|left, right| *left == *right);
+
+        boundaries
+            .windows(2)
+            .map(|bounds| {
+                let (start, stop) = (bounds[0], bounds[1]);
+                let density = |pdf: &Self| {
+                    pdf.segments
+                        .iter()
+                        .find(|segment| segment.start <= start && segment.stop >= stop)
+                        .map_or(0.0, |segment| segment.density)
+                };
+                Ok((start, stop, density(self), density(other)))
+            })
+            .collect()
+    }
+
     /// Draw `count` samples using a caller-provided random number generator.
     pub fn sample<R: Rng + ?Sized>(&self, count: usize, rng: &mut R) -> Vec<f64> {
         (0..count)
@@ -561,6 +841,12 @@ fn compensated_sum(values: impl IntoIterator<Item = f64>) -> Option<f64> {
     sum.is_finite().then_some(sum)
 }
 
+fn finite_nonnegative_sum(values: impl IntoIterator<Item = f64>) -> Result<f64, ProbabilityError> {
+    compensated_sum(values)
+        .filter(|sum| *sum >= 0.0)
+        .ok_or(ProbabilityError::NonFiniteResult)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,6 +946,182 @@ mod tests {
         .unwrap();
         let region = tied.highest_density_region(0.25).unwrap();
         assert_eq!((region[0].get_lb(), region[0].get_ub()), (0.25, 0.75));
+    }
+
+    #[test]
+    fn pdf_mixture_applies_weights_and_rejects_invalid_weights() {
+        let left = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 1.0)]).unwrap();
+        let right = IntervalPdf::from_base_intervals([BaseInterval::new(1.0, 2.0)]).unwrap();
+        let mixture =
+            IntervalPdf::mixture(&[left.clone(), right.clone()], Some(&[3.0, 1.0])).unwrap();
+
+        close(mixture.probability_between(0.0, 1.0).unwrap(), 0.75);
+        close(mixture.probability_between(1.0, 2.0).unwrap(), 0.25);
+        let equal = IntervalPdf::mixture(&[left.clone(), right.clone()], None).unwrap();
+        close(equal.probability_between(0.0, 1.0).unwrap(), 0.5);
+        close(equal.probability_between(1.0, 2.0).unwrap(), 0.5);
+
+        assert_eq!(
+            IntervalPdf::mixture(&[], None),
+            Err(ProbabilityError::EmptyDistribution)
+        );
+        assert_eq!(
+            IntervalPdf::mixture(&[left.clone(), right.clone()], Some(&[1.0])),
+            Err(ProbabilityError::WeightCountMismatch)
+        );
+        assert_eq!(
+            IntervalPdf::mixture(&[left.clone(), right.clone()], Some(&[1.0, f64::NAN])),
+            Err(ProbabilityError::InvalidWeight)
+        );
+        assert_eq!(
+            IntervalPdf::mixture(&[left.clone(), right], Some(&[0.0, 0.0])),
+            Err(ProbabilityError::InvalidTotalMass)
+        );
+        let scaled =
+            IntervalPdf::mixture(&[left.clone(), left], Some(&[f64::MAX, f64::MAX])).unwrap();
+        close(scaled.total_mass(), 1.0);
+    }
+
+    #[test]
+    fn pdf_conditioning_clips_support_and_renormalizes() {
+        let pdf =
+            IntervalPdf::new([Interval::new(0.0, 2.0, 1.0), Interval::new(4.0, 6.0, 2.0)]).unwrap();
+        let conditioned = pdf.condition(1.0, 5.0).unwrap();
+
+        assert_eq!(
+            conditioned
+                .segments()
+                .iter()
+                .map(|segment| (segment.start(), segment.stop()))
+                .collect::<Vec<_>>(),
+            vec![(1.0, 2.0), (4.0, 5.0)]
+        );
+        close(
+            conditioned.probability_between(1.0, 2.0).unwrap(),
+            1.0 / 3.0,
+        );
+        close(
+            conditioned.probability_between(4.0, 5.0).unwrap(),
+            2.0 / 3.0,
+        );
+        assert_eq!(conditioned.cumulative(f64::NEG_INFINITY).unwrap(), 0.0);
+        assert_eq!(conditioned.cumulative(f64::INFINITY).unwrap(), 1.0);
+        assert_eq!(
+            pdf.condition(6.0, 7.0),
+            Err(ProbabilityError::ZeroProbabilityRange)
+        );
+        assert_eq!(pdf.condition(2.0, 1.0), Err(ProbabilityError::InvalidRange));
+        assert_eq!(
+            pdf.condition(1.0, f64::NAN),
+            Err(ProbabilityError::InvalidRange)
+        );
+        assert_eq!(
+            pdf.condition(1.0, 1.0),
+            Err(ProbabilityError::ZeroProbabilityRange)
+        );
+    }
+
+    #[test]
+    fn pdf_comparison_segments_cover_internal_gaps() {
+        let gapped = IntervalPdf::from_base_intervals([
+            BaseInterval::new(0.0, 1.0),
+            BaseInterval::new(2.0, 3.0),
+        ])
+        .unwrap();
+        let continuous = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 3.0)]).unwrap();
+        let segments = gapped.comparison_segments(&continuous).unwrap();
+
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| (segment.0, segment.1))
+                .collect::<Vec<_>>(),
+            vec![(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)]
+        );
+        close(segments[1].2, 0.0);
+        close(segments[1].3, 1.0 / 3.0);
+        close(segments[1].4, 0.5);
+        close(segments[1].5, 1.0 / 3.0);
+    }
+
+    #[test]
+    fn pdf_comparison_metrics_match_identical_disjoint_and_overlapping_uniforms() {
+        let uniform_0_1 = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 1.0)]).unwrap();
+        let uniform_1_2 = IntervalPdf::from_base_intervals([BaseInterval::new(1.0, 2.0)]).unwrap();
+        close(uniform_0_1.kolmogorov_distance(&uniform_0_1).unwrap(), 0.0);
+        close(uniform_0_1.wasserstein_distance(&uniform_0_1).unwrap(), 0.0);
+        close(
+            uniform_0_1.total_variation_distance(&uniform_0_1).unwrap(),
+            0.0,
+        );
+        close(uniform_0_1.overlap_coefficient(&uniform_0_1).unwrap(), 1.0);
+        close(uniform_0_1.hellinger_distance(&uniform_0_1).unwrap(), 0.0);
+        close(
+            uniform_0_1.jensen_shannon_divergence(&uniform_0_1).unwrap(),
+            0.0,
+        );
+        close(uniform_0_1.kl_divergence(&uniform_0_1).unwrap(), 0.0);
+
+        close(uniform_0_1.kolmogorov_distance(&uniform_1_2).unwrap(), 1.0);
+        close(uniform_0_1.wasserstein_distance(&uniform_1_2).unwrap(), 1.0);
+        close(
+            uniform_0_1.total_variation_distance(&uniform_1_2).unwrap(),
+            1.0,
+        );
+        close(uniform_0_1.overlap_coefficient(&uniform_1_2).unwrap(), 0.0);
+        close(uniform_0_1.hellinger_distance(&uniform_1_2).unwrap(), 1.0);
+        close(
+            uniform_0_1.jensen_shannon_divergence(&uniform_1_2).unwrap(),
+            2.0_f64.ln(),
+        );
+        assert_eq!(uniform_0_1.kl_divergence(&uniform_1_2), Ok(f64::INFINITY));
+        assert_eq!(uniform_1_2.kl_divergence(&uniform_0_1), Ok(f64::INFINITY));
+
+        let uniform_0_2 = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 2.0)]).unwrap();
+        let uniform_1_3 = IntervalPdf::from_base_intervals([BaseInterval::new(1.0, 3.0)]).unwrap();
+        close(uniform_0_2.kolmogorov_distance(&uniform_1_3).unwrap(), 0.5);
+        close(uniform_0_2.wasserstein_distance(&uniform_1_3).unwrap(), 1.0);
+        close(
+            uniform_0_2.total_variation_distance(&uniform_1_3).unwrap(),
+            0.5,
+        );
+        close(uniform_0_2.overlap_coefficient(&uniform_1_3).unwrap(), 0.5);
+        close(
+            uniform_0_2.hellinger_distance(&uniform_1_3).unwrap(),
+            0.5_f64.sqrt(),
+        );
+        close(
+            uniform_0_2.jensen_shannon_divergence(&uniform_1_3).unwrap(),
+            2.0_f64.ln() / 2.0,
+        );
+        close(
+            uniform_0_1.kl_divergence(&uniform_0_2).unwrap(),
+            2.0_f64.ln(),
+        );
+    }
+
+    #[test]
+    fn pdf_quantile_differences_and_stochastic_dominance_are_directional() {
+        let left = IntervalPdf::from_base_intervals([BaseInterval::new(0.0, 1.0)]).unwrap();
+        let right = IntervalPdf::from_base_intervals([BaseInterval::new(1.0, 2.0)]).unwrap();
+        assert_eq!(
+            left.quantile_difference(&right, &[0.25, 0.5, 0.75])
+                .unwrap(),
+            vec![(0.25, -1.0), (0.5, -1.0), (0.75, -1.0)]
+        );
+        assert!(left
+            .first_order_stochastically_dominates(&right, true)
+            .unwrap());
+        assert!(!right
+            .first_order_stochastically_dominates(&left, false)
+            .unwrap());
+        assert!(!left
+            .first_order_stochastically_dominates(&left, true)
+            .unwrap());
+        assert_eq!(
+            left.quantile_difference(&right, &[f64::NAN]),
+            Err(ProbabilityError::InvalidProbability)
+        );
     }
 
     #[test]

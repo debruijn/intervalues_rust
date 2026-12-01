@@ -65,4 +65,6 @@ pub use crate::priority_interval_map::{
     PriorityResolutionExplanation, PrioritySourceHandle, PrioritySourceMap, SharedIntervalMap,
     SharedPriorityIntervalMap, TiePolicy,
 };
-pub use crate::probability::{IntervalPdf, IntervalPmf, PdfSegment, ProbabilityError};
+pub use crate::probability::{
+    IntervalPdf, IntervalPmf, PdfComparisonSegment, PdfSegment, ProbabilityError,
+};
