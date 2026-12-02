@@ -33,10 +33,12 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   range filters.
 - Add normalized continuous numeric `IntervalSet` union, intersection,
   difference, symmetric difference, clipping, and coverage predicates.
-- Add numeric `NumericDiscreteSet` union, exact membership, intersection, and
-  difference across arithmetic runs with differing steps.
+- Add numeric `NumericDiscreteSet` union, exact membership, intersection,
+  difference, and symmetric difference across arithmetic runs with differing
+  steps.
 - Add `DateTimeDiscreteSet` operations with instant-based aware-coordinate
-  matching, timezone-preserving compact results, and naive/aware validation.
+  matching, timezone-preserving compact results, naive/aware validation, and
+  symmetric difference.
 - Add `IntervalCollection::get_values()` for order-preserving batch lookup,
   with a sweep fast path for sorted queries.
 - Add a reproducible benchmark example for sparse and dense interval

@@ -143,6 +143,13 @@ impl DateTimeDiscreteSet {
         })
     }
 
+    /// Return instants represented in exactly one of the two sets.
+    pub fn symmetric_difference(&self, other: &Self) -> Result<Self, DiscreteIntervalError> {
+        let left_only = self.difference(other)?;
+        let right_only = other.difference(self)?;
+        left_only.union(&right_only)
+    }
+
     /// Return whether every represented instant in this set occurs in `other`.
     pub fn is_subset(&self, other: &Self) -> Result<bool, DiscreteIntervalError> {
         if self.is_empty() {
@@ -351,6 +358,30 @@ mod tests {
         let difference = source.difference(&middle).unwrap();
 
         assert_eq!(difference.len(), 1);
+        let run = &difference.intervals()[0];
+        assert_eq!(run.point_count(), 2);
+        assert_eq!(run.step(), TimeDelta::hours(2));
+        assert!(matches!(run.start(), DateTimeCoordinate::Iana(_)));
+        assert!(difference.contains(&utc_coordinate(5)).unwrap());
+        assert!(difference.contains(&utc_coordinate(7)).unwrap());
+        assert!(!difference.contains(&utc_coordinate(6)).unwrap());
+    }
+
+    #[test]
+    fn datetime_set_symmetric_difference_compacts_by_instant() {
+        let source = DateTimeDiscreteSet::from_intervals([new_york_run(3)]).unwrap();
+        let middle = DateTimeDiscreteSet::from_intervals([DateTimeDiscreteInterval::new(
+            utc_coordinate(6),
+            1,
+            TimeDelta::hours(1),
+            (),
+        )
+        .unwrap()])
+        .unwrap();
+
+        let difference = source.symmetric_difference(&middle).unwrap();
+        assert_eq!(difference, middle.symmetric_difference(&source).unwrap());
+        assert_eq!(difference.intervals().len(), 1);
         let run = &difference.intervals()[0];
         assert_eq!(run.point_count(), 2);
         assert_eq!(run.step(), TimeDelta::hours(2));

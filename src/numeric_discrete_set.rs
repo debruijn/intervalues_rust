@@ -116,6 +116,13 @@ where
         })
     }
 
+    /// Return the coordinates represented in exactly one of the two sets.
+    pub fn symmetric_difference(&self, other: &Self) -> Result<Self, DiscreteIntervalError> {
+        let left_only = self.difference(other)?;
+        let right_only = other.difference(self)?;
+        Ok(left_only.union(&right_only))
+    }
+
     /// Return whether every represented coordinate in this set occurs in `other`.
     pub fn is_subset(&self, other: &Self) -> Result<bool, DiscreteIntervalError> {
         for run in &self.runs {
@@ -333,6 +340,34 @@ mod tests {
         assert!(!difference.contains(2).unwrap());
         assert!(difference.is_subset(&set_a).unwrap());
         assert!(difference.is_disjoint(&set_b).unwrap());
+    }
+
+    #[test]
+    fn numeric_discrete_symmetric_difference_is_order_independent() {
+        let every_point =
+            NumericDiscreteSet::from_intervals([
+                NumericDiscreteInterval::new(0_i64, 5, 1, 0).unwrap()
+            ])
+            .unwrap();
+        let every_other =
+            NumericDiscreteSet::from_intervals([
+                NumericDiscreteInterval::new(0_i64, 3, 2, 5).unwrap()
+            ])
+            .unwrap();
+
+        let difference = every_point.symmetric_difference(&every_other).unwrap();
+        assert_eq!(
+            difference,
+            every_other.symmetric_difference(&every_point).unwrap()
+        );
+        assert_eq!(difference.intervals().len(), 1);
+        let run = &difference.intervals()[0];
+        assert_eq!((run.start(), run.point_count(), run.step()), (1, 2, 2));
+        assert!(difference.contains(1).unwrap());
+        assert!(difference.contains(3).unwrap());
+        assert!(!difference.contains(0).unwrap());
+        assert!(!difference.contains(2).unwrap());
+        assert!(!difference.contains(4).unwrap());
     }
 
     #[test]

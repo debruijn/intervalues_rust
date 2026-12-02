@@ -85,9 +85,11 @@ let every_other =
     NumericDiscreteSet::from_intervals([NumericDiscreteInterval::new(0, 3, 2, 99).unwrap()])
         .unwrap();
 let difference = every_point.difference(&every_other).unwrap();
+let symmetric_difference = every_point.symmetric_difference(&every_other).unwrap();
 assert_eq!(difference.intervals()[0].start(), 1);
 assert_eq!(difference.intervals()[0].point_count(), 2);
 assert_eq!(difference.intervals()[0].step(), 2);
+assert_eq!(symmetric_difference, difference);
 ```
 
 For datetime-discrete coordinates, aware values are matched by instant across
@@ -122,6 +124,9 @@ let utc_five = DateTimeCoordinate::FixedOffset(
 );
 assert!(new_york.contains(&utc_five).unwrap());
 ```
+
+Both discrete set types provide `symmetric_difference`; datetime sets compare
+aware coordinates by instant and reject incompatible naive/aware inputs.
 
 Continuous datetime intervals retain their timezone and use elapsed time when
 measuring or combining spans:
