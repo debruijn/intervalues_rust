@@ -35,6 +35,7 @@ mod interval;
 mod interval_collection;
 mod interval_map;
 mod interval_set;
+mod numeric_discrete_set;
 mod priority_interval_map;
 mod probability;
 
@@ -62,6 +63,7 @@ pub use crate::interval_map::{
     combine_maps, resolve_maps, IntervalMap, IntervalMapCoordinate, IntervalMapError, MapInterval,
 };
 pub use crate::interval_set::{IntervalSet, IntervalSetError};
+pub use crate::numeric_discrete_set::NumericDiscreteSet;
 pub use crate::priority_interval_map::{
     PriorityIntervalMap, PriorityIntervalMapError, PriorityLookupResult,
     PriorityResolutionExplanation, PrioritySourceHandle, PrioritySourceMap, SharedIntervalMap,

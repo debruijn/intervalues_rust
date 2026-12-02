@@ -72,6 +72,24 @@ assert_eq!(
 );
 ```
 
+For numeric discrete coordinates, `NumericDiscreteSet` ignores run values,
+checks membership exactly, and recompresses intersections and differences:
+
+```rust
+use intervalues::{NumericDiscreteInterval, NumericDiscreteSet};
+
+let every_point =
+    NumericDiscreteSet::from_intervals([NumericDiscreteInterval::new(0, 5, 1, 7).unwrap()])
+        .unwrap();
+let every_other =
+    NumericDiscreteSet::from_intervals([NumericDiscreteInterval::new(0, 3, 2, 99).unwrap()])
+        .unwrap();
+let difference = every_point.difference(&every_other).unwrap();
+assert_eq!(difference.intervals()[0].start(), 1);
+assert_eq!(difference.intervals()[0].point_count(), 2);
+assert_eq!(difference.intervals()[0].step(), 2);
+```
+
 Continuous datetime intervals retain their timezone and use elapsed time when
 measuring or combining spans:
 

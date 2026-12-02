@@ -235,6 +235,60 @@ where
         }
         Some(nearest as usize)
     }
+
+    /// Return the coordinate represented by `index`, rejecting overflow.
+    pub fn coordinate_at(&self, index: usize) -> Result<T, DiscreteIntervalError>
+    where
+        T: FromPrimitive,
+    {
+        if index >= self.count {
+            return Err(DiscreteIntervalError::IndexOutOfBounds);
+        }
+
+        if let (Some(start), Some(step)) = (
+            exact_signed_integer(self.start),
+            exact_signed_integer(self.step),
+        ) {
+            let index =
+                i128::try_from(index).map_err(|_| DiscreteIntervalError::CoordinateOverflow)?;
+            let coordinate = step
+                .checked_mul(index)
+                .and_then(|offset| start.checked_add(offset))
+                .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+            let converted =
+                T::from_i128(coordinate).ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+            if exact_signed_integer(converted) == Some(coordinate) {
+                return Ok(converted);
+            }
+            return Err(DiscreteIntervalError::CoordinateOverflow);
+        }
+
+        if let (Some(start), Some(step)) = (
+            exact_unsigned_integer(self.start),
+            exact_unsigned_integer(self.step),
+        ) {
+            let index =
+                u128::try_from(index).map_err(|_| DiscreteIntervalError::CoordinateOverflow)?;
+            let coordinate = step
+                .checked_mul(index)
+                .and_then(|offset| start.checked_add(offset))
+                .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+            let converted =
+                T::from_u128(coordinate).ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+            if exact_unsigned_integer(converted) == Some(coordinate) {
+                return Ok(converted);
+            }
+            return Err(DiscreteIntervalError::CoordinateOverflow);
+        }
+
+        let multiplier = T::from_usize(index).ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+        let coordinate = self.start + self.step * multiplier;
+        if is_finite_numeric(coordinate) {
+            Ok(coordinate)
+        } else {
+            Err(DiscreteIntervalError::CoordinateOverflow)
+        }
+    }
 }
 
 fn count_between<T>(
@@ -810,6 +864,36 @@ mod tests {
             Err(DiscreteIntervalError::InvalidTolerance)
         ));
         assert!(NumericDiscreteInterval::new(0, 3, 2, 4).is_ok());
+    }
+
+    #[test]
+    fn numeric_coordinate_at_preserves_integer_precision_and_checks_bounds() {
+        let start = 9_007_199_254_740_993_i64;
+        let interval = NumericDiscreteInterval::new(start, 3, 2, ()).unwrap();
+        assert_eq!(interval.coordinate_at(0).unwrap(), start);
+        assert_eq!(interval.coordinate_at(2).unwrap(), start + 4);
+        assert_eq!(
+            interval.coordinate_at(3),
+            Err(DiscreteIntervalError::IndexOutOfBounds)
+        );
+
+        let overflowing = NumericDiscreteInterval::new(i64::MAX, 2, 1, ()).unwrap();
+        assert_eq!(
+            overflowing.coordinate_at(1),
+            Err(DiscreteIntervalError::CoordinateOverflow)
+        );
+        assert_eq!(
+            NumericDiscreteInterval::new(2_u64, 3, 5, ())
+                .unwrap()
+                .coordinate_at(2),
+            Ok(12)
+        );
+    }
+
+    #[test]
+    fn numeric_coordinate_at_uses_numeric_arithmetic_for_floats() {
+        let interval = NumericDiscreteInterval::new(0.1_f64, 3, 0.1, ()).unwrap();
+        assert_eq!(interval.coordinate_at(2).unwrap(), 0.30000000000000004);
     }
 
     #[test]
