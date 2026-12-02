@@ -12,6 +12,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
 ### Added
 
 - Add continuous datetime intervals, timezone conversion, and datetime meter,
@@ -49,12 +51,12 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   `rand` to development targets.
 - Sort `IntervalCollection::from_vec()` by lower bound, preserving input order
   for equal lower bounds.
-- Return `Option` from empty collection bound accessors.
-- Return a typed error from `get_value_of_interval_by_parts()` when the query
-  value is zero.
-- Declare Rust 1.71.0 as the MSRV and test it alongside stable in CI.
+- Change empty collection bound accessors to return `Option`.
+- Change `get_value_of_interval_by_parts()` to return `Result`, reporting
+  zero-valued queries explicitly.
 - Upgrade `itertools` from 0.13 to 0.15.
-- Raise the supported Rust minimum from 1.71.0 to 1.83.0.
+- Upgrade `intfloat` from 0.1.0 to the published 0.2.0.
+- Raise the supported Rust minimum from Rust 1.71 to 1.83.
 - Upgrade `defaultmap` from 0.6 to 0.7.
 - Refresh the Cargo lockfile using the Rust 1.83-aware resolver.
 - Upgrade the demo's `rand` dependency to 0.9; its seeded input sequence
