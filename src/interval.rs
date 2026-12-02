@@ -2,9 +2,162 @@ use crate::BaseInterval;
 use intfloat::IntFloat;
 use num_traits::{Num, ToPrimitive};
 use rust_decimal::Decimal;
-use std::cmp::PartialOrd;
+use std::cmp::{Ordering, PartialOrd};
 use std::fmt;
 use std::fmt::{Debug, Display, Formatter};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// An error returned by numeric interval utilities.
+pub enum IntervalError {
+    /// A split coordinate is not finite.
+    InvalidCoordinate,
+    /// Coordinates could not be ordered.
+    IncomparableCoordinates,
+}
+
+impl Display for IntervalError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::InvalidCoordinate => "coordinates must be finite numeric values",
+            Self::IncomparableCoordinates => "interval coordinates must be comparable",
+        };
+        f.write_str(message)
+    }
+}
+
+impl std::error::Error for IntervalError {}
+
+pub(crate) fn split_closed_bounds<T>(
+    lower: &T,
+    upper: &T,
+    points: impl IntoIterator<Item = T>,
+) -> Result<Vec<(T, T)>, IntervalError>
+where
+    T: Num + PartialOrd + Clone + ToPrimitive,
+{
+    if lower.partial_cmp(upper).is_none() {
+        return Err(IntervalError::IncomparableCoordinates);
+    }
+
+    let mut boundaries = Vec::new();
+    for point in points {
+        if !point
+            .to_f64()
+            .is_some_and(|coordinate| coordinate.is_finite())
+        {
+            return Err(IntervalError::InvalidCoordinate);
+        }
+        let after_lower = lower
+            .partial_cmp(&point)
+            .ok_or(IntervalError::IncomparableCoordinates)?;
+        let before_upper = point
+            .partial_cmp(upper)
+            .ok_or(IntervalError::IncomparableCoordinates)?;
+        if after_lower == Ordering::Less && before_upper == Ordering::Less {
+            boundaries.push(point);
+        }
+    }
+
+    for (index, left) in boundaries.iter().enumerate() {
+        if boundaries[index + 1..]
+            .iter()
+            .any(|right| left.partial_cmp(right).is_none())
+        {
+            return Err(IntervalError::IncomparableCoordinates);
+        }
+    }
+    boundaries.sort_by(|left, right| {
+        left.partial_cmp(right)
+            .expect("split coordinates were checked for comparability")
+    });
+    boundaries.dedup();
+
+    let mut coordinates = Vec::with_capacity(boundaries.len() + 2);
+    coordinates.push(lower.clone());
+    coordinates.extend(boundaries);
+    coordinates.push(upper.clone());
+    let pieces: Vec<_> = coordinates
+        .windows(2)
+        .filter(|bounds| bounds[0] < bounds[1])
+        .map(|bounds| (bounds[0].clone(), bounds[1].clone()))
+        .collect();
+    if pieces.is_empty() {
+        Ok(vec![(lower.clone(), upper.clone())])
+    } else {
+        Ok(pieces)
+    }
+}
+
+pub(crate) fn clamp_closed_bounds<T>(
+    lower: &T,
+    upper: &T,
+    coordinate: T,
+) -> Result<T, IntervalError>
+where
+    T: Num + PartialOrd + Clone,
+{
+    match lower
+        .partial_cmp(&coordinate)
+        .ok_or(IntervalError::IncomparableCoordinates)?
+    {
+        Ordering::Greater => return Ok(lower.clone()),
+        Ordering::Equal | Ordering::Less => {}
+    }
+    match coordinate
+        .partial_cmp(upper)
+        .ok_or(IntervalError::IncomparableCoordinates)?
+    {
+        Ordering::Greater => Ok(upper.clone()),
+        Ordering::Equal | Ordering::Less => Ok(coordinate),
+    }
+}
+
+pub(crate) fn distance_between_bounds<T>(
+    left_lower: &T,
+    left_upper: &T,
+    right_lower: &T,
+    right_upper: &T,
+) -> Result<f64, IntervalError>
+where
+    T: Num + PartialOrd + Clone + ToPrimitive,
+{
+    if left_upper
+        .partial_cmp(right_lower)
+        .ok_or(IntervalError::IncomparableCoordinates)?
+        == Ordering::Less
+    {
+        numeric_distance(right_lower, left_upper)
+    } else if right_upper
+        .partial_cmp(left_lower)
+        .ok_or(IntervalError::IncomparableCoordinates)?
+        == Ordering::Less
+    {
+        numeric_distance(left_lower, right_upper)
+    } else {
+        Ok(0.0)
+    }
+}
+
+fn numeric_distance<T>(greater: &T, lesser: &T) -> Result<f64, IntervalError>
+where
+    T: Num + Clone + ToPrimitive,
+{
+    let approximate = greater
+        .to_f64()
+        .zip(lesser.to_f64())
+        .map(|(greater, lesser)| greater - lesser);
+    let distance = match approximate {
+        Some(distance) if distance.is_finite() && distance != 0.0 => distance,
+        _ => (greater.clone() - lesser.clone())
+            .to_f64()
+            .ok_or(IntervalError::InvalidCoordinate)?,
+    };
+    if distance.is_finite() {
+        Ok(distance)
+    } else {
+        Err(IntervalError::InvalidCoordinate)
+    }
+}
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 /// A valued closed interval with a lower bound, upper bound, and value.
@@ -147,6 +300,56 @@ where
     /// Return whether this interval overlaps `other`, including shared endpoints.
     pub fn overlaps(self, other: &Interval<T, U>) -> bool {
         self.left_overlaps(other) || self.right_overlaps(other)
+    }
+
+    /// Return whether this interval ends at the start of `other`.
+    pub fn left_borders(&self, other: &Self) -> bool {
+        self.ub == other.lb
+    }
+
+    /// Return whether this interval starts at the end of `other`.
+    pub fn right_borders(&self, other: &Self) -> bool {
+        self.lb == other.ub
+    }
+
+    /// Return whether the intervals share a border.
+    pub fn borders(&self, other: &Self) -> bool {
+        self.left_borders(other) || self.right_borders(other)
+    }
+
+    /// Return whether the closed intervals share no coordinates.
+    pub fn is_disjoint_with(&self, other: &Self) -> bool {
+        self.ub < other.lb || other.ub < self.lb
+    }
+
+    /// Return the coordinate distance, or zero when intervals overlap or touch.
+    pub fn distance_to(&self, other: &Self) -> Result<f64, IntervalError>
+    where
+        T: ToPrimitive,
+    {
+        distance_between_bounds(&self.lb, &self.ub, &other.lb, &other.ub)
+    }
+
+    /// Clamp a coordinate to the closed interval.
+    pub fn clamp(&self, coordinate: T) -> Result<T, IntervalError> {
+        clamp_closed_bounds(&self.lb, &self.ub, coordinate)
+    }
+
+    /// Split into ordered closed pieces at the supplied interior coordinates.
+    ///
+    /// Adjacent pieces share their split boundary. Coordinates outside the
+    /// interval are ignored.
+    pub fn split_at(&self, points: impl IntoIterator<Item = T>) -> Result<Vec<Self>, IntervalError>
+    where
+        T: ToPrimitive,
+        U: Clone,
+    {
+        split_closed_bounds(&self.lb, &self.ub, points).map(|pieces| {
+            pieces
+                .into_iter()
+                .map(|(lower, upper)| Self::new(lower, upper, self.val.clone()))
+                .collect()
+        })
     }
 
     pub fn can_join(self, other: &Interval<T, U>) -> bool {
@@ -346,6 +549,44 @@ mod tests {
         assert!(b.right_overlaps(&a));
         assert!(!a.right_overlaps(&b));
         assert!(!b.left_overlaps(&a));
+    }
+
+    #[test]
+    fn numeric_interval_utilities_clamp_split_and_compare_borders() {
+        let interval = Interval::new(0.0, 10.0, 2.0);
+        assert_eq!(interval.clamp(-1.0), Ok(0.0));
+        assert_eq!(interval.clamp(5.0), Ok(5.0));
+        assert_eq!(interval.clamp(11.0), Ok(10.0));
+        assert!(interval.clamp(f64::NAN).is_err());
+
+        assert_eq!(
+            interval.split_at([7.0, 3.0, 3.0, 12.0]).unwrap(),
+            vec![
+                Interval::new(0.0, 3.0, 2.0),
+                Interval::new(3.0, 7.0, 2.0),
+                Interval::new(7.0, 10.0, 2.0),
+            ]
+        );
+        assert!(interval.split_at([f64::NAN]).is_err());
+
+        let left = Interval::new(0, 3, 1);
+        let right = Interval::new(3, 5, 1);
+        assert!(left.left_borders(&right));
+        assert!(right.right_borders(&left));
+        assert!(left.borders(&right));
+        assert_eq!(left.distance_to(&right), Ok(0.0));
+        assert!(!left.is_disjoint_with(&right));
+        assert_eq!(
+            Interval::new(0, 2, 1).distance_to(&Interval::new(5, 8, 1)),
+            Ok(3.0)
+        );
+        assert_eq!(
+            BaseInterval::new(0_i128, 9_007_199_254_740_992_i128).distance_to(&BaseInterval::new(
+                9_007_199_254_740_993_i128,
+                9_007_199_254_740_994_i128
+            )),
+            Ok(1.0)
+        );
     }
 
     #[test]

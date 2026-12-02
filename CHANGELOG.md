@@ -31,6 +31,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   two-sample KS permutation testing with reproducible caller-supplied RNGs.
 - Add interval collection span totals, containment queries, and coordinate /
   range filters.
+- Add numeric interval clamping, splitting, distance, disjointness, and border
+  helpers for valued and unvalued intervals.
 - Add normalized continuous numeric `IntervalSet` union, intersection,
   difference, symmetric difference, clipping, and coverage predicates.
 - Add numeric `NumericDiscreteSet` union, exact membership, intersection,

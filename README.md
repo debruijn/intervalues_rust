@@ -72,6 +72,28 @@ assert_eq!(
 );
 ```
 
+Numeric valued and unvalued intervals can be clamped, split at interior
+coordinates, compared for border contact, and measured for distance:
+
+```rust
+use intervalues::{BaseInterval, Interval};
+
+let interval = Interval::new(0, 10, 2);
+assert_eq!(interval.clamp(12).unwrap(), 10);
+assert_eq!(
+    interval.split_at([7, 3]).unwrap(),
+    vec![
+        Interval::new(0, 3, 2),
+        Interval::new(3, 7, 2),
+        Interval::new(7, 10, 2),
+    ]
+);
+assert_eq!(
+    BaseInterval::new(0, 2).distance_to(&BaseInterval::new(5, 8)),
+    Ok(3.0)
+);
+```
+
 For numeric discrete coordinates, `NumericDiscreteSet` ignores run values,
 checks membership exactly, and recompresses intersections and differences:
 

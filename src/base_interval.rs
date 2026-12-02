@@ -1,3 +1,6 @@
+use crate::interval::{
+    clamp_closed_bounds, distance_between_bounds, split_closed_bounds, IntervalError,
+};
 use intfloat::IntFloat;
 use num_traits::{Num, ToPrimitive};
 use rust_decimal::Decimal;
@@ -137,6 +140,55 @@ where
         self.left_overlaps(&other) || self.right_overlaps(&other)
     }
 
+    /// Return whether this interval ends at the start of `other`.
+    pub fn left_borders(&self, other: &Self) -> bool {
+        self.ub == other.lb
+    }
+
+    /// Return whether this interval starts at the end of `other`.
+    pub fn right_borders(&self, other: &Self) -> bool {
+        self.lb == other.ub
+    }
+
+    /// Return whether the intervals share a border.
+    pub fn borders(&self, other: &Self) -> bool {
+        self.left_borders(other) || self.right_borders(other)
+    }
+
+    /// Return whether the closed intervals share no coordinates.
+    pub fn is_disjoint_with(&self, other: &Self) -> bool {
+        self.ub < other.lb || other.ub < self.lb
+    }
+
+    /// Return the coordinate distance, or zero when intervals overlap or touch.
+    pub fn distance_to(&self, other: &Self) -> Result<f64, IntervalError>
+    where
+        T: ToPrimitive,
+    {
+        distance_between_bounds(&self.lb, &self.ub, &other.lb, &other.ub)
+    }
+
+    /// Clamp a coordinate to the closed interval.
+    pub fn clamp(&self, coordinate: T) -> Result<T, IntervalError> {
+        clamp_closed_bounds(&self.lb, &self.ub, coordinate)
+    }
+
+    /// Split into ordered closed pieces at the supplied interior coordinates.
+    ///
+    /// Adjacent pieces share their split boundary. Coordinates outside the
+    /// interval are ignored.
+    pub fn split_at(&self, points: impl IntoIterator<Item = T>) -> Result<Vec<Self>, IntervalError>
+    where
+        T: ToPrimitive,
+    {
+        split_closed_bounds(&self.lb, &self.ub, points).map(|pieces| {
+            pieces
+                .into_iter()
+                .map(|(lb, ub)| Self::new(lb, ub))
+                .collect()
+        })
+    }
+
     pub fn can_join(self, other: BaseInterval<T>) -> bool {
         // TODO: to test this more
         self.overlaps(other)
@@ -249,6 +301,34 @@ mod tests {
         assert!(b.right_overlaps(&a));
         assert!(!a.right_overlaps(&b));
         assert!(!b.left_overlaps(&a));
+    }
+
+    #[test]
+    fn base_interval_utilities_clamp_split_and_compare_borders() {
+        let interval = BaseInterval::new(0, 10);
+        assert_eq!(interval.clamp(-1), Ok(0));
+        assert_eq!(interval.clamp(5), Ok(5));
+        assert_eq!(interval.clamp(11), Ok(10));
+        assert_eq!(
+            interval.split_at([7, 3, 3, 12]).unwrap(),
+            vec![
+                BaseInterval::new(0, 3),
+                BaseInterval::new(3, 7),
+                BaseInterval::new(7, 10),
+            ]
+        );
+
+        let left = BaseInterval::new(0, 3);
+        let right = BaseInterval::new(3, 5);
+        assert!(left.left_borders(&right));
+        assert!(right.right_borders(&left));
+        assert!(left.borders(&right));
+        assert_eq!(left.distance_to(&right), Ok(0.0));
+        assert!(!left.is_disjoint_with(&right));
+        assert_eq!(
+            BaseInterval::new(0, 2).distance_to(&BaseInterval::new(5, 8)),
+            Ok(3.0)
+        );
     }
 
     #[test]

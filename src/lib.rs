@@ -59,7 +59,7 @@ pub use crate::discrete_interval::{
     DEFAULT_ALIGNMENT_TOLERANCE,
 };
 pub use crate::function_interval::{FunctionInterval, FunctionIntervalError, IntervalFunction};
-pub use crate::interval::Interval;
+pub use crate::interval::{Interval, IntervalError};
 pub use crate::interval_collection::{IntervalCollection, IntervalCollectionError};
 pub use crate::interval_map::{
     combine_maps, resolve_maps, IntervalMap, IntervalMapCoordinate, IntervalMapError, MapInterval,
