@@ -1,6 +1,8 @@
+use crate::datetime_interval::coordinate_key;
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 use num_traits::{FromPrimitive, Num, ToPrimitive};
+use std::cmp::Ordering;
 use std::fmt;
 
 /// Default tolerance used when aligning numeric discrete coordinates.
@@ -236,6 +238,107 @@ where
         Some(nearest as usize)
     }
 
+    /// Clamp to the nearest represented coordinate, preferring the lower on ties.
+    pub fn clamp(&self, coordinate: T) -> Result<T, DiscreteIntervalError>
+    where
+        T: FromPrimitive,
+    {
+        if coordinate.partial_cmp(&coordinate).is_none() {
+            return Err(DiscreteIntervalError::InvalidCoordinate);
+        }
+        if coordinate <= self.start {
+            return Ok(self.start);
+        }
+
+        let stop = self.coordinate_at(self.count - 1)?;
+        if coordinate >= stop {
+            return Ok(stop);
+        }
+
+        let index = nearest_numeric_index(self.start, self.step, coordinate)?;
+        self.coordinate_at(index.min(self.count - 1))
+    }
+
+    /// Split the represented coordinates at the supplied boundaries.
+    ///
+    /// Each point at or before a boundary remains in the left-hand piece.
+    pub fn split_at(
+        &self,
+        points: impl IntoIterator<Item = T>,
+    ) -> Result<Vec<Self>, DiscreteIntervalError>
+    where
+        T: FromPrimitive,
+        U: Clone,
+    {
+        let stop = self.coordinate_at(self.count - 1)?;
+        let mut boundaries = Vec::new();
+        for point in points {
+            if !is_finite_numeric(point) {
+                return Err(DiscreteIntervalError::InvalidCoordinate);
+            }
+            if point.partial_cmp(&self.start).is_none() || point.partial_cmp(&stop).is_none() {
+                return Err(DiscreteIntervalError::InvalidCoordinate);
+            }
+            if point < self.start || point >= stop {
+                continue;
+            }
+            let left_count = numeric_floor_index(self.start, self.step, point)?
+                .checked_add(1)
+                .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+            if left_count < self.count {
+                boundaries.push(left_count);
+            }
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        let mut positions = Vec::with_capacity(boundaries.len() + 2);
+        positions.push(0);
+        positions.extend(boundaries);
+        positions.push(self.count);
+        positions
+            .windows(2)
+            .map(|bounds| {
+                Self::new_with_tolerance(
+                    self.coordinate_at(bounds[0])?,
+                    bounds[1] - bounds[0],
+                    self.step,
+                    self.value.clone(),
+                    self.tolerance,
+                )
+            })
+            .collect()
+    }
+
+    /// Return whether this run's next point after its stop is `other.start`.
+    pub fn left_borders(&self, other: &Self) -> bool
+    where
+        T: FromPrimitive,
+    {
+        if self.step != other.step {
+            return false;
+        }
+        self.coordinate_at(self.count - 1)
+            .ok()
+            .and_then(|stop| checked_numeric_add(stop, self.step))
+            == Some(other.start)
+    }
+
+    /// Return whether this run starts immediately after `other` with the same step.
+    pub fn right_borders(&self, other: &Self) -> bool
+    where
+        T: FromPrimitive,
+    {
+        if self.step != other.step {
+            return false;
+        }
+        other
+            .coordinate_at(other.count - 1)
+            .ok()
+            .and_then(|stop| checked_numeric_add(stop, other.step))
+            == Some(self.start)
+    }
+
     /// Return the coordinate represented by `index`, rejecting overflow.
     pub fn coordinate_at(&self, index: usize) -> Result<T, DiscreteIntervalError>
     where
@@ -368,6 +471,149 @@ where
 {
     let integer = value.to_u128()?;
     (T::from_u128(integer)? == value).then_some(integer)
+}
+
+fn numeric_floor_index<T>(start: T, step: T, coordinate: T) -> Result<usize, DiscreteIntervalError>
+where
+    T: Copy + FromPrimitive + ToPrimitive + PartialEq,
+{
+    if let (Some(start), Some(coordinate), Some(step)) = (
+        exact_signed_integer(start),
+        exact_signed_integer(coordinate),
+        exact_signed_integer(step),
+    ) {
+        let distance = coordinate.wrapping_sub(start) as u128;
+        let step = u128::try_from(step).map_err(|_| DiscreteIntervalError::InvalidStep)?;
+        return usize::try_from(distance / step)
+            .map_err(|_| DiscreteIntervalError::CoordinateOverflow);
+    }
+    if let (Some(start), Some(coordinate), Some(step)) = (
+        exact_unsigned_integer(start),
+        exact_unsigned_integer(coordinate),
+        exact_unsigned_integer(step),
+    ) {
+        let distance = coordinate
+            .checked_sub(start)
+            .ok_or(DiscreteIntervalError::InvalidCoordinate)?;
+        return usize::try_from(distance / step)
+            .map_err(|_| DiscreteIntervalError::CoordinateOverflow);
+    }
+
+    let start = start
+        .to_f64()
+        .ok_or(DiscreteIntervalError::InvalidCoordinate)?;
+    let coordinate = coordinate
+        .to_f64()
+        .ok_or(DiscreteIntervalError::InvalidCoordinate)?;
+    let step = step.to_f64().ok_or(DiscreteIntervalError::InvalidStep)?;
+    let position = (coordinate - start) / step;
+    if !position.is_finite() || position < 0.0 || position.floor() >= usize::MAX as f64 {
+        return Err(DiscreteIntervalError::CoordinateOverflow);
+    }
+    Ok(position.floor() as usize)
+}
+
+fn nearest_numeric_index<T>(
+    start: T,
+    step: T,
+    coordinate: T,
+) -> Result<usize, DiscreteIntervalError>
+where
+    T: Copy + FromPrimitive + ToPrimitive + PartialEq,
+{
+    if let (Some(start), Some(coordinate), Some(step)) = (
+        exact_signed_integer(start),
+        exact_signed_integer(coordinate),
+        exact_signed_integer(step),
+    ) {
+        let distance = coordinate.wrapping_sub(start) as u128;
+        let step = u128::try_from(step).map_err(|_| DiscreteIntervalError::InvalidStep)?;
+        let lower = distance / step;
+        let remainder = distance % step;
+        let index = lower
+            .checked_add(u128::from(remainder > step - remainder))
+            .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+        return usize::try_from(index).map_err(|_| DiscreteIntervalError::CoordinateOverflow);
+    }
+    if let (Some(start), Some(coordinate), Some(step)) = (
+        exact_unsigned_integer(start),
+        exact_unsigned_integer(coordinate),
+        exact_unsigned_integer(step),
+    ) {
+        let distance = coordinate
+            .checked_sub(start)
+            .ok_or(DiscreteIntervalError::InvalidCoordinate)?;
+        let lower = distance / step;
+        let remainder = distance % step;
+        let index = lower
+            .checked_add(u128::from(remainder > step - remainder))
+            .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+        return usize::try_from(index).map_err(|_| DiscreteIntervalError::CoordinateOverflow);
+    }
+
+    let start = start
+        .to_f64()
+        .ok_or(DiscreteIntervalError::InvalidCoordinate)?;
+    let coordinate = coordinate
+        .to_f64()
+        .ok_or(DiscreteIntervalError::InvalidCoordinate)?;
+    let step = step.to_f64().ok_or(DiscreteIntervalError::InvalidStep)?;
+    let position = (coordinate - start) / step;
+    if !position.is_finite() || position < 0.0 {
+        return Err(DiscreteIntervalError::InvalidCoordinate);
+    }
+    let lower = position.floor();
+    let index = lower + f64::from(position - lower > 0.5);
+    if index >= usize::MAX as f64 {
+        return Err(DiscreteIntervalError::CoordinateOverflow);
+    }
+    Ok(index as usize)
+}
+
+fn checked_numeric_add<T>(left: T, right: T) -> Option<T>
+where
+    T: Copy + FromPrimitive + Num + PartialEq + PartialOrd + ToPrimitive,
+{
+    if let (Some(left), Some(right)) = (exact_signed_integer(left), exact_signed_integer(right)) {
+        let sum = left.checked_add(right)?;
+        let converted = T::from_i128(sum)?;
+        return (exact_signed_integer(converted) == Some(sum)).then_some(converted);
+    }
+    if let (Some(left), Some(right)) = (exact_unsigned_integer(left), exact_unsigned_integer(right))
+    {
+        let sum = left.checked_add(right)?;
+        let converted = T::from_u128(sum)?;
+        return (exact_unsigned_integer(converted) == Some(sum)).then_some(converted);
+    }
+    let sum = left + right;
+    is_finite_numeric(sum).then_some(sum)
+}
+
+fn compare_datetime_coordinates(
+    left: &DateTimeCoordinate,
+    right: &DateTimeCoordinate,
+) -> Result<Ordering, DiscreteIntervalError> {
+    if left.is_aware() != right.is_aware() {
+        return Err(DiscreteIntervalError::MixedDateTimeAwareness);
+    }
+    Ok(coordinate_key(left).cmp(&coordinate_key(right)))
+}
+
+fn datetime_elapsed_nanoseconds(
+    start: &DateTimeCoordinate,
+    stop: &DateTimeCoordinate,
+) -> Result<i128, DiscreteIntervalError> {
+    let start = coordinate_key(start);
+    let stop = coordinate_key(stop);
+    let seconds = i128::from(stop.0) - i128::from(start.0);
+    let nanoseconds = i128::from(stop.1) - i128::from(start.1);
+    Ok(seconds * 1_000_000_000 + nanoseconds)
+}
+
+fn datetime_step_nanoseconds(step: TimeDelta) -> Result<i128, DiscreteIntervalError> {
+    step.num_microseconds()
+        .map(|microseconds| i128::from(microseconds) * 1_000)
+        .ok_or(DiscreteIntervalError::CoordinateOverflow)
 }
 
 fn is_finite_numeric<T: ToPrimitive>(value: T) -> bool {
@@ -512,6 +758,98 @@ impl<U> DateTimeDiscreteInterval<U> {
         let index = usize::try_from(elapsed / step)
             .map_err(|_| DiscreteIntervalError::CoordinateOverflow)?;
         Ok((index < self.count).then_some(index))
+    }
+
+    /// Clamp to the nearest represented coordinate, preferring the lower on ties.
+    pub fn clamp(
+        &self,
+        coordinate: &DateTimeCoordinate,
+    ) -> Result<DateTimeCoordinate, DiscreteIntervalError> {
+        if compare_datetime_coordinates(coordinate, &self.start)? != Ordering::Greater {
+            return Ok(self.start.clone());
+        }
+        let stop = self.coordinate_at(self.count - 1)?;
+        if compare_datetime_coordinates(coordinate, &stop)? != Ordering::Less {
+            return Ok(stop);
+        }
+
+        let elapsed = datetime_elapsed_nanoseconds(&self.start, coordinate)?;
+        let step = datetime_step_nanoseconds(self.step)?;
+        let lower_index = elapsed / step;
+        let remainder = elapsed % step;
+        let index = lower_index + i128::from(remainder > step - remainder);
+        let index =
+            usize::try_from(index).map_err(|_| DiscreteIntervalError::CoordinateOverflow)?;
+        self.coordinate_at(index.min(self.count - 1))
+    }
+
+    /// Split represented coordinates so each point at or before a boundary
+    /// remains in the left-hand piece.
+    pub fn split_at(
+        &self,
+        points: impl IntoIterator<Item = DateTimeCoordinate>,
+    ) -> Result<Vec<Self>, DiscreteIntervalError>
+    where
+        U: Clone,
+    {
+        let stop = self.coordinate_at(self.count - 1)?;
+        let mut boundaries = Vec::new();
+        for point in points {
+            if compare_datetime_coordinates(&self.start, &point)? == Ordering::Greater
+                || compare_datetime_coordinates(&point, &stop)? != Ordering::Less
+            {
+                continue;
+            }
+            let elapsed = datetime_elapsed_nanoseconds(&self.start, &point)?;
+            let step = datetime_step_nanoseconds(self.step)?;
+            let left_count = usize::try_from(elapsed / step + 1)
+                .map_err(|_| DiscreteIntervalError::CoordinateOverflow)?;
+            if left_count < self.count {
+                boundaries.push(left_count);
+            }
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        let mut positions = Vec::with_capacity(boundaries.len() + 2);
+        positions.push(0);
+        positions.extend(boundaries);
+        positions.push(self.count);
+        positions
+            .windows(2)
+            .map(|bounds| {
+                Self::new(
+                    self.coordinate_at(bounds[0])?,
+                    bounds[1] - bounds[0],
+                    self.step,
+                    self.value.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// Return whether this run's next point after its stop is `other.start`.
+    pub fn left_borders(&self, other: &Self) -> Result<bool, DiscreteIntervalError> {
+        if self.step != other.step {
+            return Ok(false);
+        }
+        let stop = self.coordinate_at(self.count - 1)?;
+        let next = stop
+            .checked_add(self.step)
+            .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+        Ok(compare_datetime_coordinates(&next, &other.start)? == Ordering::Equal)
+    }
+
+    /// Return whether this run starts immediately after `other` with the same step.
+    pub fn right_borders(&self, other: &Self) -> Result<bool, DiscreteIntervalError> {
+        if self.step != other.step {
+            return Ok(false);
+        }
+        let stop = other.coordinate_at(other.count - 1)?;
+        let next = stop
+            .checked_add(other.step)
+            .ok_or(DiscreteIntervalError::CoordinateOverflow)?;
+        Ok(compare_datetime_coordinates(&self.start, &next)? == Ordering::Equal)
     }
 
     /// Return the coordinate at a zero-based point index.
@@ -895,6 +1233,76 @@ mod tests {
     }
 
     #[test]
+    fn numeric_discrete_interval_utilities_clamp_split_and_compare_steps() {
+        let floating = NumericDiscreteInterval::new(1.0, 3, 1.0, 4).unwrap();
+        assert_eq!(floating.clamp(0.0), Ok(1.0));
+        assert_eq!(floating.clamp(1.5), Ok(1.0));
+        assert_eq!(floating.clamp(1.51), Ok(2.0));
+        assert_eq!(floating.clamp(5.0), Ok(3.0));
+        assert_eq!(
+            floating.clamp(f64::NAN),
+            Err(DiscreteIntervalError::InvalidCoordinate)
+        );
+
+        let run = NumericDiscreteInterval::new(0, 6, 2, 3).unwrap();
+        let pieces = run.split_at([4, 7, 4]).unwrap();
+        assert_eq!(
+            pieces
+                .iter()
+                .map(NumericDiscreteInterval::point_count)
+                .collect::<Vec<_>>(),
+            vec![3, 1, 2]
+        );
+        assert_eq!(
+            pieces
+                .iter()
+                .flat_map(|piece| (0..piece.point_count())
+                    .map(|index| piece.coordinate_at(index).unwrap()))
+                .collect::<Vec<_>>(),
+            vec![0, 2, 4, 6, 8, 10]
+        );
+        assert!(pieces.iter().all(|piece| *piece.value() == 3));
+        let fractional = NumericDiscreteInterval::new(0.0, 5, 0.5, ()).unwrap();
+        assert_eq!(
+            fractional
+                .split_at([0.75])
+                .unwrap()
+                .iter()
+                .map(NumericDiscreteInterval::point_count)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert_eq!(
+            floating.split_at([f64::INFINITY]),
+            Err(DiscreteIntervalError::InvalidCoordinate)
+        );
+
+        let left = NumericDiscreteInterval::new(0, 3, 2, 1).unwrap();
+        let right = NumericDiscreteInterval::new(6, 2, 2, 1).unwrap();
+        let wrong_step = NumericDiscreteInterval::new(6, 2, 1, 1).unwrap();
+        assert!(left.left_borders(&right));
+        assert!(right.right_borders(&left));
+        assert!(!left.left_borders(&wrong_step));
+    }
+
+    #[test]
+    fn numeric_discrete_clamp_and_split_preserve_large_integer_precision() {
+        let start = 9_007_199_254_740_993_i64;
+        let run = NumericDiscreteInterval::new(start, 3, 2, ()).unwrap();
+        assert_eq!(run.clamp(start + 1), Ok(start));
+        assert_eq!(run.clamp(start + 2), Ok(start + 2));
+        let pieces = run.split_at([start + 2]).unwrap();
+        assert_eq!(
+            pieces
+                .iter()
+                .map(NumericDiscreteInterval::point_count)
+                .collect::<Vec<_>>(),
+            vec![2, 1]
+        );
+        assert_eq!(pieces[0].coordinate_at(1), Ok(start + 2));
+    }
+
+    #[test]
     fn numeric_count_constructor_supports_intfloat_coordinates() {
         let start = IntFloat::from(1.0, 1);
         let step = IntFloat::from(0.5, 1);
@@ -1028,6 +1436,126 @@ mod tests {
         assert_eq!(fold_local_points[1], fold_local_points[2]);
         assert_ne!(fold_offsets[1], fold_offsets[2]);
         assert_ne!(utc_points[1], utc_points[2]);
+    }
+
+    #[test]
+    fn datetime_discrete_interval_utilities_clamp_split_and_compare_steps() {
+        let start = NaiveDate::from_ymd_opt(2024, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let coordinate = |offset| DateTimeCoordinate::Naive(start + offset);
+        let run =
+            DateTimeDiscreteInterval::new(coordinate(TimeDelta::zero()), 5, TimeDelta::hours(1), 3)
+                .unwrap();
+        assert_eq!(
+            run.clamp(&coordinate(-TimeDelta::hours(1))),
+            Ok(coordinate(TimeDelta::zero()))
+        );
+        assert_eq!(
+            run.clamp(&coordinate(TimeDelta::minutes(30))),
+            Ok(coordinate(TimeDelta::zero()))
+        );
+        assert_eq!(
+            run.clamp(&coordinate(TimeDelta::minutes(31))),
+            Ok(coordinate(TimeDelta::hours(1)))
+        );
+        assert_eq!(
+            run.clamp(&coordinate(TimeDelta::hours(5))),
+            Ok(coordinate(TimeDelta::hours(4)))
+        );
+
+        let pieces = run
+            .split_at([
+                coordinate(TimeDelta::minutes(90)),
+                coordinate(TimeDelta::hours(2)),
+                coordinate(TimeDelta::minutes(90)),
+                coordinate(TimeDelta::hours(5)),
+            ])
+            .unwrap();
+        assert_eq!(
+            pieces
+                .iter()
+                .map(DateTimeDiscreteInterval::point_count)
+                .collect::<Vec<_>>(),
+            vec![2, 1, 2]
+        );
+        assert!(pieces.iter().all(|piece| *piece.value() == 3));
+
+        let left =
+            DateTimeDiscreteInterval::new(coordinate(TimeDelta::zero()), 2, TimeDelta::hours(1), 1)
+                .unwrap();
+        let right = DateTimeDiscreteInterval::new(
+            coordinate(TimeDelta::hours(2)),
+            2,
+            TimeDelta::hours(1),
+            1,
+        )
+        .unwrap();
+        let wrong_step = DateTimeDiscreteInterval::new(
+            coordinate(TimeDelta::hours(2)),
+            2,
+            TimeDelta::minutes(30),
+            1,
+        )
+        .unwrap();
+        assert!(left.left_borders(&right).unwrap());
+        assert!(right.right_borders(&left).unwrap());
+        assert!(!left.left_borders(&wrong_step).unwrap());
+
+        let aware = DateTimeDiscreteInterval::new(
+            DateTimeCoordinate::FixedOffset(Utc.from_utc_datetime(&start).fixed_offset()),
+            2,
+            TimeDelta::hours(1),
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            run.clamp(aware.start()),
+            Err(DiscreteIntervalError::MixedDateTimeAwareness)
+        );
+        assert_eq!(
+            run.split_at([aware.start().clone()]),
+            Err(DiscreteIntervalError::MixedDateTimeAwareness)
+        );
+        assert_eq!(
+            left.left_borders(&aware),
+            Err(DiscreteIntervalError::MixedDateTimeAwareness)
+        );
+    }
+
+    #[test]
+    fn datetime_discrete_split_and_borders_use_elapsed_time_across_dst_fold() {
+        let start = New_York
+            .with_ymd_and_hms(2024, 11, 3, 0, 30, 0)
+            .single()
+            .unwrap();
+        let interval = DateTimeDiscreteInterval::new(
+            DateTimeCoordinate::Iana(start),
+            4,
+            TimeDelta::hours(1),
+            1,
+        )
+        .unwrap();
+        let first_fold = interval.coordinate_at(1).unwrap();
+        let second_fold = interval.coordinate_at(2).unwrap();
+        let pieces = interval
+            .split_at([second_fold.clone(), first_fold.clone()])
+            .unwrap();
+        assert_eq!(
+            pieces
+                .iter()
+                .map(DateTimeDiscreteInterval::point_count)
+                .collect::<Vec<_>>(),
+            vec![2, 1, 1]
+        );
+
+        let left =
+            DateTimeDiscreteInterval::new(interval.start().clone(), 2, TimeDelta::hours(1), 1)
+                .unwrap();
+        let right = DateTimeDiscreteInterval::new(second_fold, 2, TimeDelta::hours(1), 1).unwrap();
+        assert!(left.left_borders(&right).unwrap());
+        assert!(right.right_borders(&left).unwrap());
     }
 
     #[test]

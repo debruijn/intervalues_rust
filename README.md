@@ -98,6 +98,10 @@ Continuous datetime intervals provide the same clamping, splitting,
 disjointness, and border checks. Aware datetimes are compared by instant, and
 operations reject mixing naive and aware coordinates.
 
+Numeric and datetime discrete runs can be clamped to the nearest represented
+point (ties choose the lower point), split at coordinate boundaries, and
+checked for step-aware border contact.
+
 For numeric discrete coordinates, `NumericDiscreteSet` ignores run values,
 checks membership exactly, and recompresses intersections and differences:
 
