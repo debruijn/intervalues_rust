@@ -90,6 +90,39 @@ assert_eq!(difference.intervals()[0].point_count(), 2);
 assert_eq!(difference.intervals()[0].step(), 2);
 ```
 
+For datetime-discrete coordinates, aware values are matched by instant across
+timezone representations, while each compact result run retains its starting
+timezone:
+
+```rust
+use chrono::{FixedOffset, TimeDelta, TimeZone};
+use intervalues::{
+    DateTimeCoordinate, DateTimeDiscreteInterval, DateTimeDiscreteSet,
+};
+
+let new_york = DateTimeDiscreteSet::from_intervals([
+    DateTimeDiscreteInterval::new(
+        DateTimeCoordinate::Iana(
+            chrono_tz::America::New_York
+                .with_ymd_and_hms(2024, 1, 1, 0, 0, 0)
+                .unwrap(),
+        ),
+        3,
+        TimeDelta::hours(1),
+        (),
+    )
+    .unwrap(),
+])
+.unwrap();
+let utc_five = DateTimeCoordinate::FixedOffset(
+    FixedOffset::east_opt(0)
+        .unwrap()
+        .with_ymd_and_hms(2024, 1, 1, 5, 0, 0)
+        .unwrap(),
+);
+assert!(new_york.contains(&utc_five).unwrap());
+```
+
 Continuous datetime intervals retain their timezone and use elapsed time when
 measuring or combining spans:
 

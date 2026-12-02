@@ -430,9 +430,7 @@ impl<U> DateTimeDiscreteInterval<U> {
         if step
             .num_microseconds()
             .is_some_and(|microseconds| microseconds == 0)
-            || step
-                .num_nanoseconds()
-                .is_some_and(|nanoseconds| nanoseconds % 1_000 != 0)
+            || step.subsec_nanos() % 1_000 != 0
         {
             return Err(DiscreteIntervalError::InvalidStep);
         }
@@ -1045,6 +1043,21 @@ mod tests {
                 TimeDelta::nanoseconds(1),
                 1.0
             ),
+            Err(DiscreteIntervalError::InvalidStep)
+        ));
+    }
+
+    #[test]
+    fn datetime_constructor_rejects_sub_microsecond_precision_for_long_steps() {
+        let start = NaiveDate::from_ymd_opt(2024, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let step = TimeDelta::days(110_000) + TimeDelta::nanoseconds(1_500);
+
+        assert!(step.num_nanoseconds().is_none());
+        assert!(matches!(
+            DateTimeDiscreteInterval::new(DateTimeCoordinate::Naive(start), 1, step, ()),
             Err(DiscreteIntervalError::InvalidStep)
         ));
     }

@@ -28,6 +28,7 @@ mod base_interval;
 mod combine_discrete;
 mod combine_intervals;
 mod datetime_collection;
+mod datetime_discrete_set;
 mod datetime_interval;
 mod discrete_interval;
 mod function_interval;
@@ -50,6 +51,7 @@ pub use crate::datetime_collection::{
     combine_datetime_intervals_counter, combine_datetime_intervals_meter,
     combine_datetime_intervals_set, DateTimeIntervalCollection,
 };
+pub use crate::datetime_discrete_set::DateTimeDiscreteSet;
 pub use crate::datetime_interval::{DateTimeInterval, DateTimeIntervalError, DateTimeTimeZone};
 pub use crate::discrete_interval::{
     DateTimeCoordinate, DateTimeDiscreteCollection, DateTimeDiscreteInterval,
