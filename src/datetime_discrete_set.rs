@@ -22,6 +22,23 @@ impl PartialEq for DateTimeDiscreteSet {
 }
 
 impl DateTimeDiscreteSet {
+    pub(crate) fn from_points(
+        points: Vec<DateTimeCoordinate>,
+    ) -> Result<Self, DiscreteIntervalError> {
+        let awareness = points.first().map(DateTimeCoordinate::is_aware);
+        if points
+            .iter()
+            .any(|point| Some(point.is_aware()) != awareness)
+        {
+            return Err(DiscreteIntervalError::MixedDateTimeAwareness);
+        }
+        let runs = compact_points(points)?;
+        Ok(Self {
+            awareness: if runs.is_empty() { None } else { awareness },
+            runs,
+        })
+    }
+
     /// Create a set from datetime runs, ignoring their attached values.
     pub fn from_intervals<U>(
         intervals: impl IntoIterator<Item = DateTimeDiscreteInterval<U>>,

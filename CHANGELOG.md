@@ -12,6 +12,12 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
 
 ## [Unreleased]
 
+### Added
+
+- Add measure-weighted meter statistics and threshold regions to numeric and
+  datetime continuous and discrete collections, including explicit-domain
+  zero-fill semantics and normalized datetime-continuous region sets.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

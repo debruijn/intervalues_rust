@@ -1,4 +1,7 @@
-use crate::{BaseInterval, Interval};
+use crate::{
+    meter_analytics::{add_measure, validate_threshold, ValueStatistics},
+    BaseInterval, Interval, IntervalSet, MeterAnalyticsError,
+};
 use num_traits::{Num, ToPrimitive};
 use safecast::CastInto;
 use std::fmt;
@@ -396,6 +399,244 @@ where
     }
 }
 
+impl<T, U> IntervalCollection<T, U>
+where
+    T: Num + PartialOrd + Clone + Copy + Display + ToPrimitive,
+    U: Num + PartialOrd + Clone + Copy + ToPrimitive + std::iter::Sum + Display,
+{
+    fn value_statistics(
+        &self,
+        within: Option<BaseInterval<T>>,
+    ) -> Result<ValueStatistics, MeterAnalyticsError> {
+        if within.is_some_and(|domain| {
+            let (start, stop) = domain.get_bounds();
+            start == stop
+        }) {
+            return Err(MeterAnalyticsError::ZeroMeasureDomain);
+        }
+        let segments = numeric_value_segments(&self.intervals, within)?;
+        let mut measures = Vec::new();
+        for (start, stop, value) in segments {
+            let measure = numeric_span(start, stop)?;
+            let value = match value {
+                Some(value) => value.to_f64().ok_or(MeterAnalyticsError::InvalidValue)?,
+                None => 0.0,
+            };
+            add_measure(&mut measures, value, measure)?;
+        }
+        ValueStatistics::from_measures(measures)
+    }
+
+    /// Return the measure-weighted mean over represented support or `within`.
+    ///
+    /// Uncovered parts of an explicit domain contribute zero; continuous
+    /// measure is coordinate width.
+    pub fn average_value(
+        &self,
+        within: Option<BaseInterval<T>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        self.value_statistics(within)?.average()
+    }
+
+    /// Return the smallest value over represented support or `within`.
+    pub fn minimum_value(
+        &self,
+        within: Option<BaseInterval<T>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.minimum())
+    }
+
+    /// Return the largest value over represented support or `within`.
+    pub fn maximum_value(
+        &self,
+        within: Option<BaseInterval<T>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.maximum())
+    }
+
+    /// Return the measure-weighted median over represented support or `within`.
+    pub fn median_value(
+        &self,
+        within: Option<BaseInterval<T>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.median())
+    }
+
+    /// Return all values tied for greatest measure, in ascending order.
+    pub fn mode_value(
+        &self,
+        within: Option<BaseInterval<T>>,
+    ) -> Result<Vec<f64>, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.mode())
+    }
+
+    /// Return covered regions whose stored value is at least `minimum`.
+    pub fn regions_at_least(&self, minimum: f64) -> Result<IntervalSet<T>, MeterAnalyticsError> {
+        validate_threshold(minimum)?;
+        let mut regions = Vec::new();
+        for (start, stop, value) in numeric_value_segments(&self.intervals, None)? {
+            if let Some(value) = value {
+                let value = value.to_f64().ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                if value >= minimum {
+                    regions.push(BaseInterval::new(start, stop));
+                }
+            }
+        }
+        for interval in &self.intervals {
+            if interval.get_lb() == interval.get_ub() {
+                let value = self
+                    .get_value(interval.get_lb())
+                    .to_f64()
+                    .ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                if value >= minimum {
+                    regions.push(BaseInterval::new(interval.get_lb(), interval.get_ub()));
+                }
+            }
+        }
+        IntervalSet::new(regions).map_err(|_| MeterAnalyticsError::InvalidDomain)
+    }
+
+    /// Return represented regions below `maximum`, optionally including
+    /// uncovered parts of a continuous domain when zero is below the threshold.
+    pub fn regions_below(
+        &self,
+        maximum: f64,
+        within: Option<BaseInterval<T>>,
+    ) -> Result<IntervalSet<T>, MeterAnalyticsError> {
+        validate_threshold(maximum)?;
+        if let Some(domain) = within {
+            let (start, stop) = domain.get_bounds();
+            if start == stop {
+                let value = self
+                    .get_value(start)
+                    .to_f64()
+                    .ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                return IntervalSet::new((value < maximum).then_some(domain))
+                    .map_err(|_| MeterAnalyticsError::InvalidDomain);
+            }
+        }
+
+        let mut regions = Vec::new();
+        for (start, stop, value) in numeric_value_segments(&self.intervals, within)? {
+            let qualifies = match value {
+                Some(value) => {
+                    let value = value.to_f64().ok_or(MeterAnalyticsError::InvalidValue)?;
+                    if !value.is_finite() {
+                        return Err(MeterAnalyticsError::InvalidValue);
+                    }
+                    value < maximum
+                }
+                None => maximum > 0.0,
+            };
+            if qualifies {
+                regions.push(BaseInterval::new(start, stop));
+            }
+        }
+        for interval in &self.intervals {
+            let point = interval.get_lb();
+            if interval.get_lb() == interval.get_ub()
+                && within.is_none_or(|domain| domain.contains(point))
+            {
+                let value = self
+                    .get_value(point)
+                    .to_f64()
+                    .ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                if value < maximum {
+                    regions.push(BaseInterval::new(point, point));
+                }
+            }
+        }
+        IntervalSet::new(regions).map_err(|_| MeterAnalyticsError::InvalidDomain)
+    }
+}
+
+fn numeric_value_segments<T, U>(
+    intervals: &[Interval<T, U>],
+    within: Option<BaseInterval<T>>,
+) -> Result<Vec<(T, T, Option<U>)>, MeterAnalyticsError>
+where
+    T: Num + PartialOrd + Copy + Display,
+    U: Num + PartialOrd + Copy + Display,
+{
+    let mut boundaries = Vec::new();
+    if let Some(domain) = within {
+        let (start, stop) = domain.get_bounds();
+        if start.partial_cmp(&stop).is_none() {
+            return Err(MeterAnalyticsError::InvalidDomain);
+        }
+        boundaries.extend([start, stop]);
+        for interval in intervals {
+            for boundary in [interval.get_lb(), interval.get_ub()] {
+                if boundary > start && boundary < stop {
+                    boundaries.push(boundary);
+                }
+            }
+        }
+    } else {
+        if intervals.is_empty() {
+            return Ok(Vec::new());
+        }
+        for interval in intervals {
+            boundaries.extend([interval.get_lb(), interval.get_ub()]);
+        }
+    }
+    boundaries.sort_by(|left, right| {
+        left.partial_cmp(right)
+            .expect("numeric interval bounds must be comparable")
+    });
+    boundaries.dedup();
+
+    let mut segments = Vec::new();
+    for pair in boundaries.windows(2) {
+        let (start, stop) = (pair[0], pair[1]);
+        if start >= stop {
+            continue;
+        }
+        let value = intervals
+            .iter()
+            .find(|interval| interval.get_lb() <= start && interval.get_ub() >= stop)
+            .map(|interval| interval.get_value());
+        if value.is_some() || within.is_some() {
+            segments.push((start, stop, value));
+        }
+    }
+    Ok(segments)
+}
+
+fn numeric_span<T>(start: T, stop: T) -> Result<f64, MeterAnalyticsError>
+where
+    T: Num + Copy + ToPrimitive + PartialEq,
+{
+    let approximate = stop
+        .to_f64()
+        .zip(start.to_f64())
+        .map(|(stop, start)| stop - start);
+    if let Some(width) = approximate.filter(|width| width.is_finite() && *width > 0.0) {
+        return Ok(width);
+    }
+    if approximate == Some(0.0) && start != stop {
+        let width = (stop - start)
+            .to_f64()
+            .ok_or(MeterAnalyticsError::InvalidMeasure)?;
+        if width.is_finite() && width > 0.0 {
+            return Ok(width);
+        }
+    }
+    Err(MeterAnalyticsError::InvalidMeasure)
+}
+
 impl<T, U> Default for IntervalCollection<T, U>
 where
     T: Num + PartialOrd + Clone + Copy + Display,
@@ -730,5 +971,63 @@ mod tests {
         assert_eq!(this.len(), 2);
         let this = combine_intervals::combine_intervals(get_input());
         assert_eq!(this.len(), 3);
+    }
+
+    #[test]
+    fn meter_analytics_weight_continuous_spans_and_include_domain_gaps() {
+        let collection = IntervalCollection::from_vec(vec![
+            Interval::new(0_i64, 2, 2.0),
+            Interval::new(4, 6, 4.0),
+        ]);
+        let domain = BaseInterval::new(0, 6);
+
+        assert_eq!(collection.average_value(None), Ok(3.0));
+        assert_eq!(collection.minimum_value(None), Ok(2.0));
+        assert_eq!(collection.maximum_value(None), Ok(4.0));
+        assert_eq!(collection.median_value(None), Ok(3.0));
+        assert_eq!(collection.mode_value(None), Ok(vec![2.0, 4.0]));
+        assert_eq!(collection.average_value(Some(domain)), Ok(2.0));
+        assert_eq!(collection.minimum_value(Some(domain)), Ok(0.0));
+        assert_eq!(collection.maximum_value(Some(domain)), Ok(4.0));
+        assert_eq!(collection.median_value(Some(domain)), Ok(2.0));
+        assert_eq!(collection.mode_value(Some(domain)), Ok(vec![0.0, 2.0, 4.0]));
+        assert_eq!(
+            collection.regions_at_least(3.0).unwrap().segments(),
+            &[BaseInterval::new(4, 6)]
+        );
+        assert_eq!(
+            collection
+                .regions_below(3.0, Some(domain))
+                .unwrap()
+                .segments(),
+            &[BaseInterval::new(0, 4)]
+        );
+    }
+
+    #[test]
+    fn meter_analytics_reject_empty_and_zero_measure_domains_and_non_finite_thresholds() {
+        let empty = IntervalCollection::<i64, f64>::new();
+        assert_eq!(
+            empty.average_value(None),
+            Err(MeterAnalyticsError::EmptySupport)
+        );
+        assert_eq!(
+            empty.average_value(Some(BaseInterval::new(1, 1))),
+            Err(MeterAnalyticsError::ZeroMeasureDomain)
+        );
+        assert_eq!(
+            empty.regions_at_least(f64::INFINITY),
+            Err(MeterAnalyticsError::InvalidThreshold)
+        );
+    }
+
+    #[test]
+    fn meter_analytics_preserve_first_match_precedence_for_overlaps() {
+        let collection = IntervalCollection::from_vec(vec![
+            Interval::new(0_i64, 2, 1.0),
+            Interval::new(1, 3, 10.0),
+        ]);
+        assert_eq!(collection.average_value(None), Ok(4.0));
+        assert_eq!(collection.median_value(None), Ok(1.0));
     }
 }

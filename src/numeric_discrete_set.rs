@@ -25,6 +25,12 @@ impl<T> NumericDiscreteSet<T>
 where
     T: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive + fmt::Display,
 {
+    pub(crate) fn from_points(points: Vec<T>) -> Result<Self, DiscreteIntervalError> {
+        Ok(Self {
+            runs: compact_points(points)?,
+        })
+    }
+
     /// Create a set from discrete runs, ignoring their attached values.
     pub fn from_intervals<U>(
         intervals: impl IntoIterator<Item = NumericDiscreteInterval<T, U>>,

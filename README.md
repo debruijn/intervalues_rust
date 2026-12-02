@@ -189,6 +189,44 @@ let query = DateTimeCoordinate::Iana(
 assert_eq!(meter.get_value(&query).unwrap(), 2.0);
 ```
 
+Numeric continuous, datetime continuous, and both discrete collection types
+provide measure-weighted meter statistics and threshold-region queries. Without
+a domain, statistics use represented support only; an explicit domain makes
+uncovered coordinates contribute zero. Continuous measure is span width or
+elapsed time, while discrete measure counts each distinct represented
+coordinate once. Tied modes are returned in ascending order. `regions_at_least`
+only returns represented regions; `regions_below` can also include uncovered
+domain regions when zero is below the threshold.
+
+```rust
+use intervalues::{BaseInterval, Interval, IntervalCollection};
+
+let meter = IntervalCollection::from_vec(vec![
+    Interval::new(0, 2, 2.0),
+    Interval::new(4, 6, 4.0),
+]);
+assert_eq!(meter.average_value(None), Ok(3.0));
+assert_eq!(meter.average_value(Some(BaseInterval::new(0, 6))), Ok(2.0));
+assert_eq!(
+    meter.regions_at_least(3.0).unwrap().segments(),
+    &[BaseInterval::new(4, 6)]
+);
+assert_eq!(
+    meter
+        .regions_below(3.0, Some(BaseInterval::new(0, 6)))
+        .unwrap()
+        .segments(),
+    &[BaseInterval::new(0, 4)]
+);
+```
+
+Datetime continuous analytics accept `Option<DateTimeInterval<()>>` as their
+domain; discrete analytics accept the corresponding numeric or datetime
+discrete run with a unit value. Naive and timezone-aware datetime domains
+cannot be mixed. Empty support without a domain, zero-measure continuous
+domains, and non-finite thresholds or meter values return
+`MeterAnalyticsError`.
+
 Piecewise numeric functions can be evaluated at a coordinate and combine all
 matching intervals in insertion order, including both sides of a shared
 inclusive boundary:

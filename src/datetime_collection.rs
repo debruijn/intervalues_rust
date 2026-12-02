@@ -1,5 +1,9 @@
 use crate::datetime_interval::{coordinate_key, validate_timezone_arguments};
-use crate::{DateTimeCoordinate, DateTimeInterval, DateTimeIntervalError, DateTimeTimeZone};
+use crate::meter_analytics::{add_measure, validate_threshold, ValueStatistics};
+use crate::{
+    DateTimeCoordinate, DateTimeInterval, DateTimeIntervalError, DateTimeIntervalSet,
+    DateTimeTimeZone, MeterAnalyticsError,
+};
 use num_traits::{FromPrimitive, Num, ToPrimitive};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,6 +142,251 @@ where
     pub fn contains(&self, coordinate: &DateTimeCoordinate) -> Result<bool, DateTimeIntervalError> {
         Ok(self.get_value(coordinate)? != U::zero())
     }
+}
+
+impl<U> DateTimeIntervalCollection<U>
+where
+    U: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+{
+    fn value_statistics(
+        &self,
+        within: Option<DateTimeInterval<()>>,
+    ) -> Result<ValueStatistics, MeterAnalyticsError> {
+        if within
+            .as_ref()
+            .is_some_and(|domain| coordinate_key(domain.start()) == coordinate_key(domain.stop()))
+        {
+            return Err(MeterAnalyticsError::ZeroMeasureDomain);
+        }
+        let segments = datetime_value_segments(&self.intervals, within.as_ref())?;
+        let mut measures = Vec::new();
+        for (start, stop, value) in segments {
+            let measure = elapsed_measure(&start, &stop)?;
+            let value = match value {
+                Some(value) => value.to_f64().ok_or(MeterAnalyticsError::InvalidValue)?,
+                None => 0.0,
+            };
+            add_measure(&mut measures, value, measure)?;
+        }
+        ValueStatistics::from_measures(measures)
+    }
+
+    /// Return the measure-weighted mean over represented support or `within`.
+    ///
+    /// Uncovered parts of an explicit domain contribute zero; continuous
+    /// measure is elapsed time in microseconds.
+    pub fn average_value(
+        &self,
+        within: Option<DateTimeInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        self.value_statistics(within)?.average()
+    }
+
+    /// Return the smallest value over represented support or `within`.
+    pub fn minimum_value(
+        &self,
+        within: Option<DateTimeInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.minimum())
+    }
+
+    /// Return the largest value over represented support or `within`.
+    pub fn maximum_value(
+        &self,
+        within: Option<DateTimeInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.maximum())
+    }
+
+    /// Return the measure-weighted median over represented support or `within`.
+    pub fn median_value(
+        &self,
+        within: Option<DateTimeInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.median())
+    }
+
+    /// Return all values tied for greatest measure, in ascending order.
+    pub fn mode_value(
+        &self,
+        within: Option<DateTimeInterval<()>>,
+    ) -> Result<Vec<f64>, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.mode())
+    }
+
+    /// Return covered regions whose stored value is at least `minimum`.
+    pub fn regions_at_least(
+        &self,
+        minimum: f64,
+    ) -> Result<DateTimeIntervalSet, MeterAnalyticsError> {
+        validate_threshold(minimum)?;
+        let mut regions = Vec::new();
+        for (start, stop, value) in datetime_value_segments(&self.intervals, None)? {
+            if let Some(value) = value {
+                let value = value.to_f64().ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                if value >= minimum {
+                    regions.push((start, stop));
+                }
+            }
+        }
+        for interval in &self.intervals {
+            if coordinate_key(interval.start()) == coordinate_key(interval.stop()) {
+                let value = self
+                    .get_value(interval.start())?
+                    .to_f64()
+                    .ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                if value >= minimum {
+                    regions.push((interval.start().clone(), interval.stop().clone()));
+                }
+            }
+        }
+        DateTimeIntervalSet::new(regions).map_err(Into::into)
+    }
+
+    /// Return represented regions below `maximum`, optionally including
+    /// uncovered parts of a continuous domain when zero is below the threshold.
+    pub fn regions_below(
+        &self,
+        maximum: f64,
+        within: Option<DateTimeInterval<()>>,
+    ) -> Result<DateTimeIntervalSet, MeterAnalyticsError> {
+        validate_threshold(maximum)?;
+        if let Some(domain) = &within {
+            if coordinate_key(domain.start()) == coordinate_key(domain.stop()) {
+                let value = self
+                    .get_value(domain.start())?
+                    .to_f64()
+                    .ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                let bounds = if value < maximum {
+                    vec![(domain.start().clone(), domain.stop().clone())]
+                } else {
+                    Vec::new()
+                };
+                return DateTimeIntervalSet::new(bounds).map_err(Into::into);
+            }
+        }
+
+        let mut regions = Vec::new();
+        for (start, stop, value) in datetime_value_segments(&self.intervals, within.as_ref())? {
+            let qualifies = match value {
+                Some(value) => {
+                    let value = value.to_f64().ok_or(MeterAnalyticsError::InvalidValue)?;
+                    if !value.is_finite() {
+                        return Err(MeterAnalyticsError::InvalidValue);
+                    }
+                    value < maximum
+                }
+                None => maximum > 0.0,
+            };
+            if qualifies {
+                regions.push((start, stop));
+            }
+        }
+        for interval in &self.intervals {
+            if coordinate_key(interval.start()) == coordinate_key(interval.stop())
+                && within.as_ref().is_none_or(|domain| {
+                    coordinate_key(interval.start()) >= coordinate_key(domain.start())
+                        && coordinate_key(interval.start()) <= coordinate_key(domain.stop())
+                })
+            {
+                let value = self
+                    .get_value(interval.start())?
+                    .to_f64()
+                    .ok_or(MeterAnalyticsError::InvalidValue)?;
+                if !value.is_finite() {
+                    return Err(MeterAnalyticsError::InvalidValue);
+                }
+                if value < maximum {
+                    regions.push((interval.start().clone(), interval.stop().clone()));
+                }
+            }
+        }
+        DateTimeIntervalSet::new(regions).map_err(Into::into)
+    }
+}
+
+fn datetime_value_segments<U>(
+    intervals: &[DateTimeInterval<U>],
+    within: Option<&DateTimeInterval<()>>,
+) -> Result<Vec<(DateTimeCoordinate, DateTimeCoordinate, Option<U>)>, MeterAnalyticsError>
+where
+    U: Copy,
+{
+    let mut boundaries = Vec::new();
+    if let Some(domain) = within {
+        let expected_awareness = domain.is_aware();
+        if intervals
+            .iter()
+            .any(|interval| interval.is_aware() != expected_awareness)
+        {
+            return Err(MeterAnalyticsError::MixedDateTimeAwareness);
+        }
+        boundaries.extend([domain.start().clone(), domain.stop().clone()]);
+        let domain_start = coordinate_key(domain.start());
+        let domain_stop = coordinate_key(domain.stop());
+        for interval in intervals {
+            for boundary in [interval.start(), interval.stop()] {
+                let key = coordinate_key(boundary);
+                if key > domain_start && key < domain_stop {
+                    boundaries.push(boundary.clone());
+                }
+            }
+        }
+    } else {
+        if intervals.is_empty() {
+            return Ok(Vec::new());
+        }
+        for interval in intervals {
+            boundaries.extend([interval.start().clone(), interval.stop().clone()]);
+        }
+    }
+    boundaries.sort_by_key(coordinate_key);
+    boundaries.dedup_by(|left, right| coordinate_key(left) == coordinate_key(right));
+
+    let mut segments = Vec::new();
+    for pair in boundaries.windows(2) {
+        let (start, stop) = (&pair[0], &pair[1]);
+        let start_key = coordinate_key(start);
+        let stop_key = coordinate_key(stop);
+        if start_key >= stop_key {
+            continue;
+        }
+        let value = intervals
+            .iter()
+            .find(|interval| {
+                coordinate_key(interval.start()) <= start_key
+                    && coordinate_key(interval.stop()) >= stop_key
+            })
+            .map(|interval| *interval.value());
+        if value.is_some() || within.is_some() {
+            segments.push((start.clone(), stop.clone(), value));
+        }
+    }
+    Ok(segments)
+}
+
+fn elapsed_measure(
+    start: &DateTimeCoordinate,
+    stop: &DateTimeCoordinate,
+) -> Result<f64, MeterAnalyticsError> {
+    let microseconds = DateTimeInterval::<()>::new(start.clone(), stop.clone(), ())
+        .map_err(MeterAnalyticsError::from)?
+        .elapsed()
+        .num_microseconds()
+        .ok_or(MeterAnalyticsError::CoordinateOverflow)?;
+    if microseconds <= 0 {
+        return Err(MeterAnalyticsError::InvalidMeasure);
+    }
+    Ok(microseconds as f64)
 }
 
 impl<U> Default for DateTimeIntervalCollection<U> {
@@ -420,5 +669,69 @@ mod tests {
         let input = DateTimeInterval::new(start, stop, 1.0).unwrap();
         let output = combine_datetime_intervals_meter(vec![input]).unwrap();
         assert_eq!(output.as_slice()[0].elapsed(), TimeDelta::hours(1));
+    }
+
+    #[test]
+    fn meter_analytics_weight_elapsed_time_and_include_domain_gaps() {
+        let collection =
+            DateTimeIntervalCollection::from_vec(vec![interval(0, 1, 2.0), interval(2, 3, 4.0)])
+                .unwrap();
+        let domain = DateTimeInterval::new(at(0), at(3), ()).unwrap();
+
+        assert_eq!(collection.average_value(None), Ok(3.0));
+        assert_eq!(collection.minimum_value(None), Ok(2.0));
+        assert_eq!(collection.maximum_value(None), Ok(4.0));
+        assert_eq!(collection.median_value(None), Ok(3.0));
+        assert_eq!(collection.mode_value(None), Ok(vec![2.0, 4.0]));
+        assert_eq!(collection.average_value(Some(domain.clone())), Ok(2.0));
+        assert_eq!(collection.minimum_value(Some(domain.clone())), Ok(0.0));
+        assert_eq!(collection.maximum_value(Some(domain.clone())), Ok(4.0));
+        assert_eq!(collection.median_value(Some(domain.clone())), Ok(2.0));
+        assert_eq!(
+            collection.mode_value(Some(domain.clone())),
+            Ok(vec![0.0, 2.0, 4.0])
+        );
+        let high = collection.regions_at_least(3.0).unwrap();
+        assert!(high.contains(&at(2)).unwrap());
+        assert!(!high.contains(&at(1)).unwrap());
+
+        let below = collection.regions_below(3.0, Some(domain)).unwrap();
+        assert!(below.contains(&at(0)).unwrap());
+        assert!(below.contains(&at(1)).unwrap());
+        assert!(!below.contains(&at(3)).unwrap());
+    }
+
+    #[test]
+    fn datetime_meter_analytics_reject_empty_and_zero_measure_domains() {
+        let empty = DateTimeIntervalCollection::<f64>::new();
+        assert_eq!(
+            empty.average_value(None),
+            Err(MeterAnalyticsError::EmptySupport)
+        );
+        let point_domain = DateTimeInterval::new(at(1), at(1), ()).unwrap();
+        assert_eq!(
+            empty.average_value(Some(point_domain)),
+            Err(MeterAnalyticsError::ZeroMeasureDomain)
+        );
+    }
+
+    #[test]
+    fn datetime_meter_analytics_reject_mixed_awareness_domains() {
+        let collection = DateTimeIntervalCollection::from_vec(vec![interval(0, 1, 1.0)]).unwrap();
+        let aware_start = DateTimeCoordinate::Iana(
+            chrono_tz::UTC
+                .with_ymd_and_hms(2024, 1, 1, 0, 0, 0)
+                .unwrap(),
+        );
+        let aware_stop = DateTimeCoordinate::Iana(
+            chrono_tz::UTC
+                .with_ymd_and_hms(2024, 1, 1, 1, 0, 0)
+                .unwrap(),
+        );
+        let domain = DateTimeInterval::new(aware_start, aware_stop, ()).unwrap();
+        assert_eq!(
+            collection.average_value(Some(domain)),
+            Err(MeterAnalyticsError::MixedDateTimeAwareness)
+        );
     }
 }

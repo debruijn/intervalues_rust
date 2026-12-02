@@ -1,4 +1,6 @@
 use crate::datetime_interval::coordinate_key;
+use crate::meter_analytics::{add_measure, validate_threshold, ValueStatistics};
+use crate::{DateTimeDiscreteSet, MeterAnalyticsError, NumericDiscreteSet};
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeDelta, Utc};
 use chrono_tz::Tz;
 use num_traits::{FromPrimitive, Num, ToPrimitive};
@@ -1016,6 +1018,143 @@ where
     }
 }
 
+impl<T, U> NumericDiscreteCollection<T, U>
+where
+    T: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive + fmt::Display,
+    U: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+{
+    fn value_statistics(
+        &self,
+        within: Option<NumericDiscreteInterval<T, ()>>,
+    ) -> Result<ValueStatistics, MeterAnalyticsError> {
+        let coordinates = match within.as_ref() {
+            Some(domain) => numeric_discrete_coordinates(std::slice::from_ref(domain))?,
+            None => numeric_discrete_coordinates(&self.intervals)?,
+        };
+        let mut measures = Vec::with_capacity(coordinates.len());
+        for coordinate in coordinates {
+            let value = self
+                .get_value(coordinate)?
+                .to_f64()
+                .ok_or(MeterAnalyticsError::InvalidValue)?;
+            add_measure(&mut measures, value, 1.0)?;
+        }
+        ValueStatistics::from_measures(measures)
+    }
+
+    /// Return the point-count-weighted mean over represented coordinates or `within`.
+    ///
+    /// Uncovered coordinates in an explicit discrete domain contribute zero.
+    pub fn average_value(
+        &self,
+        within: Option<NumericDiscreteInterval<T, ()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        self.value_statistics(within)?.average()
+    }
+
+    /// Return the smallest value over represented coordinates or `within`.
+    pub fn minimum_value(
+        &self,
+        within: Option<NumericDiscreteInterval<T, ()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.minimum())
+    }
+
+    /// Return the largest value over represented coordinates or `within`.
+    pub fn maximum_value(
+        &self,
+        within: Option<NumericDiscreteInterval<T, ()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.maximum())
+    }
+
+    /// Return the point-count-weighted median over represented coordinates or `within`.
+    pub fn median_value(
+        &self,
+        within: Option<NumericDiscreteInterval<T, ()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.median())
+    }
+
+    /// Return all values tied for greatest point count, in ascending order.
+    pub fn mode_value(
+        &self,
+        within: Option<NumericDiscreteInterval<T, ()>>,
+    ) -> Result<Vec<f64>, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.mode())
+    }
+
+    /// Return represented coordinates whose combined value is at least `minimum`.
+    pub fn regions_at_least(
+        &self,
+        minimum: f64,
+    ) -> Result<NumericDiscreteSet<T>, MeterAnalyticsError> {
+        validate_threshold(minimum)?;
+        let mut selected = Vec::new();
+        for coordinate in numeric_discrete_coordinates(&self.intervals)? {
+            let value = self
+                .get_value(coordinate)?
+                .to_f64()
+                .ok_or(MeterAnalyticsError::InvalidValue)?;
+            if !value.is_finite() {
+                return Err(MeterAnalyticsError::InvalidValue);
+            }
+            if value >= minimum {
+                selected.push(coordinate);
+            }
+        }
+        NumericDiscreteSet::from_points(selected).map_err(Into::into)
+    }
+
+    /// Return represented coordinates below `maximum`, including uncovered
+    /// points from `within` when zero is below the threshold.
+    pub fn regions_below(
+        &self,
+        maximum: f64,
+        within: Option<NumericDiscreteInterval<T, ()>>,
+    ) -> Result<NumericDiscreteSet<T>, MeterAnalyticsError> {
+        validate_threshold(maximum)?;
+        let coordinates = match within.as_ref() {
+            Some(domain) => numeric_discrete_coordinates(std::slice::from_ref(domain))?,
+            None => numeric_discrete_coordinates(&self.intervals)?,
+        };
+        let mut selected = Vec::new();
+        for coordinate in coordinates {
+            let value = self
+                .get_value(coordinate)?
+                .to_f64()
+                .ok_or(MeterAnalyticsError::InvalidValue)?;
+            if !value.is_finite() {
+                return Err(MeterAnalyticsError::InvalidValue);
+            }
+            if value < maximum {
+                selected.push(coordinate);
+            }
+        }
+        NumericDiscreteSet::from_points(selected).map_err(Into::into)
+    }
+}
+
+fn numeric_discrete_coordinates<T, U>(
+    intervals: &[NumericDiscreteInterval<T, U>],
+) -> Result<Vec<T>, DiscreteIntervalError>
+where
+    T: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+{
+    let mut coordinates = Vec::new();
+    for interval in intervals {
+        for index in 0..interval.point_count() {
+            coordinates.push(interval.coordinate_at(index)?);
+        }
+    }
+    coordinates.sort_by(|left, right| {
+        left.partial_cmp(right)
+            .expect("numeric discrete coordinates must be comparable")
+    });
+    coordinates.dedup_by(|left, right| *left == *right);
+    Ok(coordinates)
+}
+
 impl<T, U> Default for NumericDiscreteCollection<T, U> {
     fn default() -> Self {
         Self::new()
@@ -1128,6 +1267,145 @@ where
     pub fn contains(&self, coordinate: &DateTimeCoordinate) -> Result<bool, DiscreteIntervalError> {
         Ok(self.get_value(coordinate)? != U::zero())
     }
+}
+
+impl<U> DateTimeDiscreteCollection<U>
+where
+    U: Num + Copy + PartialOrd + FromPrimitive + ToPrimitive,
+{
+    fn value_statistics(
+        &self,
+        within: Option<DateTimeDiscreteInterval<()>>,
+    ) -> Result<ValueStatistics, MeterAnalyticsError> {
+        let coordinates = match within.as_ref() {
+            Some(domain) => datetime_discrete_coordinates(std::slice::from_ref(domain))?,
+            None => datetime_discrete_coordinates(&self.intervals)?,
+        };
+        let mut measures = Vec::with_capacity(coordinates.len());
+        for coordinate in coordinates {
+            let value = self
+                .get_value(&coordinate)?
+                .to_f64()
+                .ok_or(MeterAnalyticsError::InvalidValue)?;
+            add_measure(&mut measures, value, 1.0)?;
+        }
+        ValueStatistics::from_measures(measures)
+    }
+
+    /// Return the point-count-weighted mean over represented coordinates or `within`.
+    ///
+    /// Uncovered coordinates in an explicit discrete domain contribute zero.
+    pub fn average_value(
+        &self,
+        within: Option<DateTimeDiscreteInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        self.value_statistics(within)?.average()
+    }
+
+    /// Return the smallest value over represented coordinates or `within`.
+    pub fn minimum_value(
+        &self,
+        within: Option<DateTimeDiscreteInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.minimum())
+    }
+
+    /// Return the largest value over represented coordinates or `within`.
+    pub fn maximum_value(
+        &self,
+        within: Option<DateTimeDiscreteInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.maximum())
+    }
+
+    /// Return the point-count-weighted median over represented coordinates or `within`.
+    pub fn median_value(
+        &self,
+        within: Option<DateTimeDiscreteInterval<()>>,
+    ) -> Result<f64, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.median())
+    }
+
+    /// Return all values tied for greatest point count, in ascending order.
+    pub fn mode_value(
+        &self,
+        within: Option<DateTimeDiscreteInterval<()>>,
+    ) -> Result<Vec<f64>, MeterAnalyticsError> {
+        Ok(self.value_statistics(within)?.mode())
+    }
+
+    /// Return represented coordinates whose combined value is at least `minimum`.
+    pub fn regions_at_least(
+        &self,
+        minimum: f64,
+    ) -> Result<DateTimeDiscreteSet, MeterAnalyticsError> {
+        validate_threshold(minimum)?;
+        let mut selected = Vec::new();
+        for coordinate in datetime_discrete_coordinates(&self.intervals)? {
+            let value = self
+                .get_value(&coordinate)?
+                .to_f64()
+                .ok_or(MeterAnalyticsError::InvalidValue)?;
+            if !value.is_finite() {
+                return Err(MeterAnalyticsError::InvalidValue);
+            }
+            if value >= minimum {
+                selected.push(coordinate);
+            }
+        }
+        DateTimeDiscreteSet::from_points(selected).map_err(Into::into)
+    }
+
+    /// Return represented coordinates below `maximum`, including uncovered
+    /// points from `within` when zero is below the threshold.
+    pub fn regions_below(
+        &self,
+        maximum: f64,
+        within: Option<DateTimeDiscreteInterval<()>>,
+    ) -> Result<DateTimeDiscreteSet, MeterAnalyticsError> {
+        validate_threshold(maximum)?;
+        let coordinates = match within.as_ref() {
+            Some(domain) => datetime_discrete_coordinates(std::slice::from_ref(domain))?,
+            None => datetime_discrete_coordinates(&self.intervals)?,
+        };
+        let mut selected = Vec::new();
+        for coordinate in coordinates {
+            let value = self
+                .get_value(&coordinate)?
+                .to_f64()
+                .ok_or(MeterAnalyticsError::InvalidValue)?;
+            if !value.is_finite() {
+                return Err(MeterAnalyticsError::InvalidValue);
+            }
+            if value < maximum {
+                selected.push(coordinate);
+            }
+        }
+        DateTimeDiscreteSet::from_points(selected).map_err(Into::into)
+    }
+}
+
+fn datetime_discrete_coordinates<U>(
+    intervals: &[DateTimeDiscreteInterval<U>],
+) -> Result<Vec<DateTimeCoordinate>, DiscreteIntervalError> {
+    let awareness = intervals
+        .first()
+        .map(|interval| interval.start().is_aware());
+    if intervals
+        .iter()
+        .any(|interval| Some(interval.start().is_aware()) != awareness)
+    {
+        return Err(DiscreteIntervalError::MixedDateTimeAwareness);
+    }
+    let mut coordinates = Vec::new();
+    for interval in intervals {
+        for index in 0..interval.point_count() {
+            coordinates.push(interval.coordinate_at(index)?);
+        }
+    }
+    coordinates.sort_by_key(coordinate_key);
+    coordinates.dedup_by(|left, right| coordinate_key(left) == coordinate_key(right));
+    Ok(coordinates)
 }
 
 fn apply_combination_kind<U>(
@@ -1642,5 +1920,78 @@ mod tests {
         assert_eq!(numeric.to_vec(), vec![numeric_interval.clone()]);
         assert_eq!(numeric.clone().into_vec(), vec![numeric_interval.clone()]);
         assert_eq!(numeric.to_vec_owned(), vec![numeric_interval]);
+    }
+
+    #[test]
+    fn numeric_meter_analytics_count_unique_coordinates_and_domain_gaps() {
+        let collection = NumericDiscreteCollection::from_vec(vec![
+            NumericDiscreteInterval::new(0_i64, 2, 1, 2.0).unwrap(),
+            NumericDiscreteInterval::new(3, 1, 1, 4.0).unwrap(),
+        ]);
+        let domain = NumericDiscreteInterval::new(0, 4, 1, ()).unwrap();
+
+        assert_eq!(collection.average_value(None), Ok(8.0 / 3.0));
+        assert_eq!(collection.minimum_value(None), Ok(2.0));
+        assert_eq!(collection.maximum_value(None), Ok(4.0));
+        assert_eq!(collection.median_value(None), Ok(2.0));
+        assert_eq!(collection.mode_value(None), Ok(vec![2.0]));
+        assert_eq!(collection.average_value(Some(domain.clone())), Ok(2.0));
+        assert_eq!(collection.minimum_value(Some(domain.clone())), Ok(0.0));
+        assert_eq!(collection.maximum_value(Some(domain.clone())), Ok(4.0));
+        assert_eq!(collection.median_value(Some(domain.clone())), Ok(2.0));
+        assert_eq!(collection.mode_value(Some(domain.clone())), Ok(vec![2.0]));
+        assert!(collection
+            .regions_at_least(3.0)
+            .unwrap()
+            .contains(3)
+            .unwrap());
+        let below = collection.regions_below(1.0, Some(domain)).unwrap();
+        assert!(below.contains(2).unwrap());
+        assert!(!below.contains(1).unwrap());
+    }
+
+    #[test]
+    fn numeric_meter_analytics_count_overlapping_coordinates_once() {
+        let collection = NumericDiscreteCollection::from_vec(vec![
+            NumericDiscreteInterval::new(0_i64, 2, 1, 2.0).unwrap(),
+            NumericDiscreteInterval::new(1, 1, 1, 3.0).unwrap(),
+        ]);
+        assert_eq!(collection.average_value(None), Ok(7.0 / 2.0));
+        assert_eq!(collection.minimum_value(None), Ok(2.0));
+        assert_eq!(collection.maximum_value(None), Ok(5.0));
+        assert_eq!(collection.mode_value(None), Ok(vec![2.0, 5.0]));
+    }
+
+    #[test]
+    fn datetime_meter_analytics_count_unique_instants_and_domain_gaps() {
+        let midnight = NaiveDate::from_ymd_opt(2024, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let at = |hour| DateTimeCoordinate::Naive(midnight + TimeDelta::hours(hour));
+        let collection = DateTimeDiscreteCollection::from_vec(vec![
+            DateTimeDiscreteInterval::new(at(0), 2, TimeDelta::hours(1), 2.0).unwrap(),
+            DateTimeDiscreteInterval::new(at(3), 1, TimeDelta::hours(1), 4.0).unwrap(),
+        ]);
+        let domain = DateTimeDiscreteInterval::new(at(0), 4, TimeDelta::hours(1), ()).unwrap();
+
+        assert_eq!(collection.average_value(None), Ok(8.0 / 3.0));
+        assert_eq!(collection.minimum_value(None), Ok(2.0));
+        assert_eq!(collection.maximum_value(None), Ok(4.0));
+        assert_eq!(collection.median_value(None), Ok(2.0));
+        assert_eq!(collection.mode_value(None), Ok(vec![2.0]));
+        assert_eq!(collection.average_value(Some(domain.clone())), Ok(2.0));
+        assert_eq!(collection.minimum_value(Some(domain.clone())), Ok(0.0));
+        assert_eq!(collection.maximum_value(Some(domain.clone())), Ok(4.0));
+        assert_eq!(collection.median_value(Some(domain.clone())), Ok(2.0));
+        assert_eq!(collection.mode_value(Some(domain.clone())), Ok(vec![2.0]));
+        assert!(collection
+            .regions_at_least(3.0)
+            .unwrap()
+            .contains(&at(3))
+            .unwrap());
+        let below = collection.regions_below(1.0, Some(domain)).unwrap();
+        assert!(below.contains(&at(2)).unwrap());
+        assert!(!below.contains(&at(1)).unwrap());
     }
 }

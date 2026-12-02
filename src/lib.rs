@@ -30,12 +30,14 @@ mod combine_intervals;
 mod datetime_collection;
 mod datetime_discrete_set;
 mod datetime_interval;
+mod datetime_interval_set;
 mod discrete_interval;
 mod function_interval;
 mod interval;
 mod interval_collection;
 mod interval_map;
 mod interval_set;
+mod meter_analytics;
 mod numeric_discrete_set;
 mod priority_interval_map;
 mod probability;
@@ -53,6 +55,7 @@ pub use crate::datetime_collection::{
 };
 pub use crate::datetime_discrete_set::DateTimeDiscreteSet;
 pub use crate::datetime_interval::{DateTimeInterval, DateTimeIntervalError, DateTimeTimeZone};
+pub use crate::datetime_interval_set::DateTimeIntervalSet;
 pub use crate::discrete_interval::{
     DateTimeCoordinate, DateTimeDiscreteCollection, DateTimeDiscreteInterval,
     DiscreteIntervalError, NumericDiscreteCollection, NumericDiscreteInterval,
@@ -65,6 +68,7 @@ pub use crate::interval_map::{
     combine_maps, resolve_maps, IntervalMap, IntervalMapCoordinate, IntervalMapError, MapInterval,
 };
 pub use crate::interval_set::{IntervalSet, IntervalSetError};
+pub use crate::meter_analytics::MeterAnalyticsError;
 pub use crate::numeric_discrete_set::NumericDiscreteSet;
 pub use crate::priority_interval_map::{
     PriorityIntervalMap, PriorityIntervalMapError, PriorityLookupResult,
