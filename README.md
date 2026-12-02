@@ -94,6 +94,10 @@ assert_eq!(
 );
 ```
 
+Continuous datetime intervals provide the same clamping, splitting,
+disjointness, and border checks. Aware datetimes are compared by instant, and
+operations reject mixing naive and aware coordinates.
+
 For numeric discrete coordinates, `NumericDiscreteSet` ignores run values,
 checks membership exactly, and recompresses intersections and differences:
 

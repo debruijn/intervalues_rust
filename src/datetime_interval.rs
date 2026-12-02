@@ -186,6 +186,91 @@ impl<U> DateTimeInterval<U> {
         )
     }
 
+    /// Return whether this interval ends at the start of `other`.
+    pub fn left_borders(&self, other: &Self) -> Result<bool, DateTimeIntervalError> {
+        Ok(compare_coordinates(&self.stop, &other.start)? == Ordering::Equal)
+    }
+
+    /// Return whether this interval starts at the end of `other`.
+    pub fn right_borders(&self, other: &Self) -> Result<bool, DateTimeIntervalError> {
+        Ok(compare_coordinates(&self.start, &other.stop)? == Ordering::Equal)
+    }
+
+    /// Return whether the intervals share a border.
+    pub fn borders(&self, other: &Self) -> Result<bool, DateTimeIntervalError> {
+        let left = compare_coordinates(&self.stop, &other.start)?;
+        let right = compare_coordinates(&self.start, &other.stop)?;
+        Ok(left == Ordering::Equal || right == Ordering::Equal)
+    }
+
+    /// Return whether the closed intervals share no datetime coordinates.
+    pub fn is_disjoint_with(&self, other: &Self) -> Result<bool, DateTimeIntervalError> {
+        Ok(
+            compare_coordinates(&self.stop, &other.start)? == Ordering::Less
+                || compare_coordinates(&other.stop, &self.start)? == Ordering::Less,
+        )
+    }
+
+    /// Clamp a datetime coordinate to this interval's closed bounds.
+    ///
+    /// Aware coordinates are compared by instant; mixing naive and aware
+    /// coordinates returns [`DateTimeIntervalError::MixedAwareness`].
+    pub fn clamp(
+        &self,
+        coordinate: &DateTimeCoordinate,
+    ) -> Result<DateTimeCoordinate, DateTimeIntervalError> {
+        if compare_coordinates(&self.start, coordinate)? == Ordering::Greater {
+            return Ok(self.start.clone());
+        }
+        if compare_coordinates(coordinate, &self.stop)? == Ordering::Greater {
+            return Ok(self.stop.clone());
+        }
+        Ok(coordinate.clone())
+    }
+
+    /// Split into ordered closed pieces at the supplied interior coordinates.
+    ///
+    /// Adjacent pieces share their split boundary. Coordinates outside the
+    /// interval are ignored. Aware coordinates are ordered by instant.
+    pub fn split_at(
+        &self,
+        points: impl IntoIterator<Item = DateTimeCoordinate>,
+    ) -> Result<Vec<Self>, DateTimeIntervalError>
+    where
+        U: Clone,
+    {
+        let mut boundaries = Vec::new();
+        for point in points {
+            if !has_microsecond_precision(&point) {
+                return Err(DateTimeIntervalError::SubMicrosecondPrecision);
+            }
+            let after_start = compare_coordinates(&self.start, &point)?;
+            let before_stop = compare_coordinates(&point, &self.stop)?;
+            if after_start == Ordering::Less && before_stop == Ordering::Less {
+                boundaries.push(point);
+            }
+        }
+
+        boundaries.sort_by_key(coordinate_key);
+        boundaries.dedup_by(|left, right| coordinate_key(left) == coordinate_key(right));
+
+        let mut coordinates = Vec::with_capacity(boundaries.len() + 2);
+        coordinates.push(self.start.clone());
+        coordinates.extend(boundaries);
+        coordinates.push(self.stop.clone());
+
+        let pieces = coordinates
+            .windows(2)
+            .filter(|bounds| coordinate_key(&bounds[0]) < coordinate_key(&bounds[1]))
+            .map(|bounds| Self::new(bounds[0].clone(), bounds[1].clone(), self.value.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+        if pieces.is_empty() {
+            Ok(vec![self.clone()])
+        } else {
+            Ok(pieces)
+        }
+    }
+
     /// Return the elapsed gap, or zero when intervals overlap or touch.
     pub fn distance_to(&self, other: &Self) -> Result<TimeDelta, DateTimeIntervalError> {
         if compare_coordinates(&self.stop, &other.start)? == Ordering::Less {
@@ -429,6 +514,132 @@ mod tests {
         let interval = DateTimeInterval::new(start, stop, 1.5).unwrap();
         assert_eq!(interval.elapsed(), TimeDelta::hours(1));
         assert_eq!(interval.get_length().unwrap(), TimeDelta::minutes(90));
+    }
+
+    #[test]
+    fn datetime_interval_utilities_clamp_split_and_compare_bounds() {
+        let start = naive(2024, 1, 1, 0, 0);
+        let middle = naive(2024, 1, 1, 1, 0);
+        let stop = naive(2024, 1, 1, 2, 0);
+        let interval = DateTimeInterval::new(start.clone(), stop.clone(), 2).unwrap();
+        assert_eq!(
+            interval.clamp(&naive(2023, 12, 31, 23, 0)),
+            Ok(start.clone())
+        );
+        assert_eq!(interval.clamp(&middle), Ok(middle.clone()));
+        assert_eq!(interval.clamp(&naive(2024, 1, 1, 3, 0)), Ok(stop.clone()));
+
+        assert_eq!(
+            interval
+                .split_at([
+                    naive(2024, 1, 1, 1, 30),
+                    naive(2024, 1, 1, 0, 30),
+                    naive(2024, 1, 1, 1, 30),
+                    naive(2024, 1, 1, 3, 0),
+                ])
+                .unwrap(),
+            vec![
+                DateTimeInterval::new(start.clone(), naive(2024, 1, 1, 0, 30), 2).unwrap(),
+                DateTimeInterval::new(naive(2024, 1, 1, 0, 30), naive(2024, 1, 1, 1, 30), 2)
+                    .unwrap(),
+                DateTimeInterval::new(naive(2024, 1, 1, 1, 30), stop.clone(), 2).unwrap(),
+            ]
+        );
+
+        let left = DateTimeInterval::new(start, middle.clone(), 1).unwrap();
+        let right = DateTimeInterval::new(middle, stop, 1).unwrap();
+        assert!(left.left_borders(&right).unwrap());
+        assert!(right.right_borders(&left).unwrap());
+        assert!(left.borders(&right).unwrap());
+        assert!(!left.is_disjoint_with(&right).unwrap());
+        assert_eq!(left.distance_to(&right), Ok(TimeDelta::zero()));
+        assert!(left
+            .is_disjoint_with(
+                &DateTimeInterval::new(naive(2024, 1, 1, 3, 0), naive(2024, 1, 1, 4, 0), 1)
+                    .unwrap()
+            )
+            .unwrap());
+    }
+
+    #[test]
+    fn datetime_interval_utilities_compare_aware_instants_and_reject_mixed_awareness() {
+        let timezone = chrono_tz::America::New_York;
+        let start =
+            DateTimeCoordinate::Iana(timezone.with_ymd_and_hms(2024, 11, 3, 0, 30, 0).unwrap());
+        let stop =
+            DateTimeCoordinate::Iana(timezone.with_ymd_and_hms(2024, 11, 3, 2, 30, 0).unwrap());
+        let first_fold = DateTimeCoordinate::Iana(
+            timezone
+                .with_ymd_and_hms(2024, 11, 3, 1, 30, 0)
+                .earliest()
+                .unwrap(),
+        );
+        let second_fold = DateTimeCoordinate::Iana(
+            timezone
+                .with_ymd_and_hms(2024, 11, 3, 1, 30, 0)
+                .latest()
+                .unwrap(),
+        );
+        let interval = DateTimeInterval::new(start, stop, 1).unwrap();
+        let pieces = interval
+            .split_at([second_fold.clone(), first_fold.clone()])
+            .unwrap();
+        assert_eq!(pieces.len(), 3);
+        assert!(pieces
+            .iter()
+            .all(|piece| piece.elapsed() == TimeDelta::hours(1)));
+        assert_eq!(interval.clamp(&first_fold).unwrap(), first_fold);
+        let one_hour_later = DateTimeInterval::new(
+            second_fold,
+            DateTimeCoordinate::Iana(timezone.with_ymd_and_hms(2024, 11, 3, 2, 30, 0).unwrap()),
+            1,
+        )
+        .unwrap();
+        assert!(pieces[1].left_borders(&one_hour_later).unwrap());
+
+        let new_york_left = DateTimeInterval::new(
+            DateTimeCoordinate::Iana(timezone.with_ymd_and_hms(2024, 1, 1, 9, 0, 0).unwrap()),
+            DateTimeCoordinate::Iana(timezone.with_ymd_and_hms(2024, 1, 1, 10, 0, 0).unwrap()),
+            1,
+        )
+        .unwrap();
+        let utc_right = DateTimeInterval::new(
+            DateTimeCoordinate::Iana(
+                chrono_tz::UTC
+                    .with_ymd_and_hms(2024, 1, 1, 15, 0, 0)
+                    .unwrap(),
+            ),
+            DateTimeCoordinate::Iana(
+                chrono_tz::UTC
+                    .with_ymd_and_hms(2024, 1, 1, 16, 0, 0)
+                    .unwrap(),
+            ),
+            1,
+        )
+        .unwrap();
+        assert!(new_york_left.left_borders(&utc_right).unwrap());
+        assert!(!new_york_left.is_disjoint_with(&utc_right).unwrap());
+
+        let naive_interval =
+            DateTimeInterval::new(naive(2024, 1, 1, 0, 0), naive(2024, 1, 1, 1, 0), 1).unwrap();
+        assert_eq!(
+            naive_interval.clamp(&first_fold),
+            Err(DateTimeIntervalError::MixedAwareness)
+        );
+        assert_eq!(
+            naive_interval.split_at([first_fold]),
+            Err(DateTimeIntervalError::MixedAwareness)
+        );
+        assert_eq!(
+            interval.split_at([DateTimeCoordinate::Iana(
+                timezone
+                    .with_ymd_and_hms(2024, 11, 3, 1, 30, 0)
+                    .earliest()
+                    .unwrap()
+                    + TimeDelta::nanoseconds(1),
+            )]),
+            Err(DateTimeIntervalError::SubMicrosecondPrecision)
+        );
     }
 
     #[test]

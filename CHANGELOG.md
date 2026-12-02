@@ -33,6 +33,8 @@ are listed on [crates.io](https://crates.io/crates/intervalues/versions).
   range filters.
 - Add numeric interval clamping, splitting, distance, disjointness, and border
   helpers for valued and unvalued intervals.
+- Add datetime interval clamping, splitting, disjointness, and border helpers
+  with instant-based aware-coordinate comparison.
 - Add normalized continuous numeric `IntervalSet` union, intersection,
   difference, symmetric difference, clipping, and coverage predicates.
 - Add numeric `NumericDiscreteSet` union, exact membership, intersection,
